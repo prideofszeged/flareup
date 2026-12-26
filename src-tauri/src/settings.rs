@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub automation_enable_schedule_triggers: bool,
     pub automation_enable_typed_triggers: bool,
     pub automation_enable_local_webhooks: bool,
+    pub local_commands_enabled: bool,
+    pub local_command_approvals: std::collections::HashMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -94,6 +96,8 @@ impl Default for AppSettings {
             automation_enable_schedule_triggers: true,
             automation_enable_typed_triggers: true,
             automation_enable_local_webhooks: false,
+            local_commands_enabled: false,
+            local_command_approvals: Default::default(),
         }
     }
 }
@@ -106,8 +110,10 @@ impl SettingsManager {
     const SETTINGS_KEY: &'static str = "app_settings";
 
     pub fn new(app_handle: &AppHandle) -> Result<Self, AppError> {
-        let store = Arc::new(Store::new(app_handle, "flareup.db")?);
+        Self::from_store(Arc::new(Store::new(app_handle, "flareup.db")?))
+    }
 
+    fn from_store(store: Arc<Store>) -> Result<Self, AppError> {
         // Initialize settings table
         store.init_table(
             "CREATE TABLE IF NOT EXISTS app_settings (
@@ -143,6 +149,23 @@ impl SettingsManager {
         }
     }
 
+    // A malformed value leaves the engine off at startup. Allow an explicit
+    // save or reset to replace it and restore triggers from that inactive state.
+    // Database failures must still prevent an unverified overwrite.
+    pub(crate) fn settings_before_save(&self) -> Result<AppSettings, AppError> {
+        match self.get_settings() {
+            Err(AppError::Serialization(_))
+            | Err(AppError::Rusqlite(rusqlite::Error::InvalidColumnType(..)))
+            | Err(AppError::Rusqlite(rusqlite::Error::FromSqlConversionFailure(..))) => {
+                Ok(AppSettings {
+                    automation_engine_enabled: false,
+                    ..Default::default()
+                })
+            }
+            result => result,
+        }
+    }
+
     /// Save application settings to database
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), AppError> {
         let value = serde_json::to_string(settings).map_err(|e| {
@@ -162,14 +185,6 @@ impl SettingsManager {
 
         info!("Saved application settings to database");
         Ok(())
-    }
-
-    /// Reset settings to defaults
-    pub fn reset_to_defaults(&self) -> Result<AppSettings, AppError> {
-        let defaults = AppSettings::default();
-        self.save_settings(&defaults)?;
-        info!("Reset application settings to defaults");
-        Ok(defaults)
     }
 }
 
@@ -197,20 +212,49 @@ pub fn get_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
 
 #[tauri::command]
 pub fn save_app_settings(app_handle: AppHandle, settings: AppSettings) -> Result<(), String> {
-    let manager = app_handle.state::<SettingsManager>().inner();
-
-    manager.save_settings(&settings).map_err(|e| {
-        error!("Error saving settings: {}", e);
-        format!("Failed to save settings: {}", e)
-    })
+    app_handle
+        .state::<crate::AutomationManager>()
+        .apply_settings(app_handle.state::<SettingsManager>().inner(), &settings)
 }
 
 #[tauri::command]
 pub fn reset_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
-    let manager = app_handle.state::<SettingsManager>().inner();
+    let defaults = AppSettings::default();
+    save_app_settings(app_handle, defaults.clone())?;
+    Ok(defaults)
+}
 
-    manager.reset_to_defaults().map_err(|e| {
-        error!("Error resetting settings: {}", e);
-        format!("Failed to reset settings: {}", e)
-    })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_repair_allows_overwriting_invalid_values_and_preserves_storage_errors() {
+        let store = Arc::new(Store::new_in_memory().unwrap());
+        let manager = SettingsManager::from_store(store.clone()).unwrap();
+        for (invalid, replacement) in [
+            ("{", AppSettings::default()),
+            (
+                r#"{"automationEngineEnabled":"bad"}"#,
+                AppSettings {
+                    theme: "dark".into(),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            store
+                .execute(
+                    "INSERT OR REPLACE INTO app_settings VALUES ('app_settings', ?1, 0)",
+                    [invalid],
+                )
+                .unwrap();
+            assert!(manager.get_settings().is_err());
+            let inactive = manager.settings_before_save().unwrap();
+            assert!(!inactive.automation_engine_enabled && !inactive.local_commands_enabled);
+            manager.save_settings(&replacement).unwrap();
+            assert_eq!(manager.get_settings().unwrap().theme, replacement.theme);
+        }
+        store.execute("DROP TABLE app_settings", []).unwrap();
+        assert!(manager.settings_before_save().is_err());
+    }
 }

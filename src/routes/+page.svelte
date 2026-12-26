@@ -43,6 +43,7 @@
 		triggerType?: string;
 		triggerSummary?: string;
 		triggerAlias?: string;
+		updatedAt?: string;
 	};
 
 	const storePlugin: PluginInfo = {
@@ -643,9 +644,13 @@
 		};
 	});
 
+	let automationRefresh = 0;
+
 	async function refreshAutomationPlugins() {
+		const request = ++automationRefresh;
 		try {
 			const automations = await invoke<AutomationSummary[]>('automation_list');
+			if (request !== automationRefresh) return;
 			automationPlugins = (automations ?? [])
 				.filter(
 					(automation) =>
@@ -664,7 +669,9 @@
 					enabled: automation.enabled,
 					triggerType: automation.triggerType,
 					triggerSummary: automation.triggerSummary,
+					updatedAt: automation.updatedAt,
 					triggerAlias:
+						automation.enabled &&
 						settingsStore.settings.automationEnableTypedTriggers &&
 						automation.triggerType === 'typed' &&
 						automation.triggerSummary.toLowerCase().startsWith('alias:')
@@ -675,6 +682,7 @@
 					owner: 'flare'
 				}));
 		} catch (e) {
+			if (request !== automationRefresh) return;
 			console.error('Failed to load automations:', e);
 			automationPlugins = [];
 		}
@@ -695,12 +703,20 @@
 		void refreshAutomationPlugins();
 
 		listen<string>('deep-link', (event) => {
+			if (event.payload.includes('automation:run:')) {
+				console.warn('[Deep link] Ignored raw automation command activation');
+				return;
+			}
 			viewManager.handleDeepLink(event.payload, allPlugins);
 		});
 
 		// Listen for hotkey-triggered commands
 		listen<string>('execute-command', (event) => {
 			const commandId = event.payload;
+			if (commandId.startsWith('automation:run:')) {
+				console.warn('[Hotkey] Ignored raw automation command activation');
+				return;
+			}
 
 			// Find the plugin for this command
 			const plugin = allPlugins.find((p) => p.pluginPath === commandId);
@@ -809,7 +825,11 @@
 {#if dmenuMode}
 	<DmenuView />
 {:else if currentView === 'command-palette'}
-	<CommandPalette plugins={allPlugins} onRunPlugin={viewManager.runPlugin} />
+	<CommandPalette
+		plugins={allPlugins}
+		onRunPlugin={viewManager.runPlugin}
+		onAutomationChanged={refreshAutomationPlugins}
+	/>
 {:else if currentView === 'settings'}
 	<SettingsView
 		plugins={pluginList}

@@ -6,7 +6,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// Hotkey configuration stored in database
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyConfig {
     pub command_id: String,
@@ -164,6 +164,32 @@ impl HotkeyManager {
         Ok(())
     }
 
+    /// Atomically replace all generic hotkeys while preserving automation-owned rows.
+    fn replace_generic_hotkeys(&self, defaults: &[HotkeyConfig]) -> Result<(), String> {
+        let mut store = self.store.lock().expect("hotkey store mutex poisoned");
+        let tx = store.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM hotkeys WHERE command_id NOT GLOB ?1 || '*'",
+            params![crate::automation::triggers::AUTOMATION_COMMAND_PREFIX],
+        )
+        .map_err(|e| format!("Failed to replace generic hotkeys: {e}"))?;
+        for config in defaults {
+            tx.execute(
+                "INSERT INTO hotkeys (command_id, hotkey, modifiers, key, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, CURRENT_TIMESTAMP)",
+                params![
+                    &config.command_id,
+                    &config.hotkey,
+                    config.modifiers,
+                    &config.key
+                ],
+            )
+            .map_err(|e| format!("Failed to replace generic hotkeys: {e}"))?;
+        }
+        tx.commit()
+            .map_err(|e| format!("Failed to commit generic hotkeys: {e}"))
+    }
+
     /// Check if a hotkey combination is already in use
     pub fn detect_conflict(&self, modifiers: u8, key: &str) -> Result<Option<String>, String> {
         let store = self.store.lock().expect("hotkey store mutex poisoned");
@@ -188,26 +214,33 @@ impl HotkeyManager {
         command_id: String,
         shortcut: Shortcut,
     ) -> Result<(), String> {
-        // Try to unregister first in case it's still registered from a previous crashed session
-        let _ = app.global_shortcut().unregister(shortcut);
+        self.register_shortcut_with_handler(app, command_id, shortcut, |app, command_id| {
+            let _ = app.emit_to(
+                tauri::EventTarget::labeled("main"),
+                "execute-command",
+                command_id,
+            );
+        })
+    }
 
-        // Register the shortcut
-        app.global_shortcut()
-            .register(shortcut)
-            .map_err(|e| format!("Failed to register hotkey: {}", e))?;
-
-        // Set up the handler
+    /// Register a shortcut with a callback. `on_shortcut` performs registration itself;
+    /// calling `register` first attempts to claim the same shortcut twice.
+    pub fn register_shortcut_with_handler<F>(
+        &self,
+        app: &AppHandle,
+        command_id: String,
+        shortcut: Shortcut,
+        dispatch: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&AppHandle, &str) + Send + Sync + 'static,
+    {
         let command_id_clone = command_id.clone();
         app.global_shortcut()
             .on_shortcut(shortcut, move |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
                     tracing::debug!("Hotkey pressed for command: {}", command_id_clone);
-                    // Emit event to execute command
-                    let _ = app.emit_to(
-                        tauri::EventTarget::labeled("main"),
-                        "execute-command",
-                        &command_id_clone,
-                    );
+                    dispatch(app, &command_id_clone);
                 }
             })
             .map_err(|e| format!("Failed to set hotkey handler: {}", e))?;
@@ -230,10 +263,11 @@ impl HotkeyManager {
             .lock()
             .expect("registered hotkeys mutex poisoned");
 
-        if let Some(shortcut) = registered.remove(command_id) {
+        if let Some(shortcut) = registered.get(command_id).copied() {
             app.global_shortcut()
                 .unregister(shortcut)
                 .map_err(|e| format!("Failed to unregister hotkey: {}", e))?;
+            registered.remove(command_id);
 
             tracing::info!("Unregistered hotkey for command: {}", command_id);
         }
@@ -407,6 +441,123 @@ pub fn format_hotkey(modifiers: u8, key: &str) -> String {
     parts.join("+")
 }
 
+pub fn is_automation_command_id(command_id: &str) -> bool {
+    command_id.starts_with(crate::automation::triggers::AUTOMATION_COMMAND_PREFIX)
+}
+
+pub(crate) fn replace_binding_with<T, R, P, U>(
+    register: R,
+    persist: P,
+    unregister: U,
+) -> Result<(), String>
+where
+    R: FnOnce() -> Result<T, String>,
+    P: FnOnce() -> Result<(), String>,
+    U: FnOnce(T) -> Result<(), String>,
+{
+    let binding = register()?;
+    if let Err(persist_error) = persist() {
+        return match unregister(binding) {
+            Ok(()) => Err(persist_error),
+            Err(cleanup_error) => Err(format!(
+                "{persist_error}; failed to roll back live hotkey: {cleanup_error}"
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn reset_bindings_with<U, R, P>(
+    previous: &[HotkeyConfig],
+    defaults: &[HotkeyConfig],
+    mut unregister: U,
+    mut register: R,
+    persist: P,
+) -> Result<(), String>
+where
+    U: FnMut(&HotkeyConfig) -> Result<(), String>,
+    R: FnMut(&HotkeyConfig) -> Result<(), String>,
+    P: FnOnce() -> Result<(), String>,
+{
+    // Generic bindings are being replaced. Only automation-owned bindings
+    // survive reset, so reject a collision with one before detaching anything.
+    for saved in previous
+        .iter()
+        .filter(|c| is_automation_command_id(&c.command_id))
+    {
+        if defaults
+            .iter()
+            .any(|d| d.modifiers == saved.modifiers && d.key == saved.key)
+        {
+            return Err(format!("Hotkey already assigned to: {}", saved.command_id));
+        }
+    }
+
+    let mut removed: Vec<&HotkeyConfig> = Vec::new();
+    let mut installed: Vec<&HotkeyConfig> = Vec::new();
+    let result = (|| {
+        for config in previous
+            .iter()
+            .filter(|c| !is_automation_command_id(&c.command_id))
+        {
+            unregister(config).map_err(|e| {
+                format!(
+                    "Failed to unregister prior hotkey {}: {e}",
+                    config.command_id
+                )
+            })?;
+            removed.push(config);
+        }
+        for config in defaults {
+            register(config).map_err(|e| {
+                format!(
+                    "Failed to register default hotkey {}: {e}",
+                    config.command_id
+                )
+            })?;
+            installed.push(config);
+        }
+        persist().map_err(|e| format!("Failed to persist default hotkeys: {e}"))
+    })();
+    if let Err(error) = result {
+        let mut rollback_errors = installed
+            .into_iter()
+            .rev()
+            .filter_map(|config| unregister(config).err())
+            .collect::<Vec<_>>();
+        rollback_errors.extend(
+            removed
+                .into_iter()
+                .rev()
+                .filter_map(|config| register(config).err()),
+        );
+        return Err(with_rollback_errors(error, rollback_errors));
+    }
+    Ok(())
+}
+
+fn with_rollback_errors(mut error: String, rollback_errors: Vec<String>) -> String {
+    if !rollback_errors.is_empty() {
+        error.push_str("; rollback errors: ");
+        error.push_str(&rollback_errors.join("; "));
+    }
+    error
+}
+
+fn register_config(
+    manager: &HotkeyManager,
+    app: &AppHandle,
+    config: &HotkeyConfig,
+) -> Result<(), String> {
+    let mods = modifiers_from_bits(config.modifiers).ok_or("Invalid modifiers")?;
+    let code = string_to_code(&config.key).ok_or("Invalid key code")?;
+    manager.register_shortcut(
+        app,
+        config.command_id.clone(),
+        Shortcut::new(Some(mods), code),
+    )
+}
+
 /// Get default hotkey configurations
 pub fn get_default_hotkeys() -> Vec<HotkeyConfig> {
     vec![
@@ -449,6 +600,9 @@ pub async fn set_command_hotkey(
     key: String,
 ) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
+    if is_automation_command_id(&command_id) {
+        return Err("Automation hotkeys are managed by their automation".into());
+    }
 
     // Check for conflicts
     if let Some(conflict) = manager.detect_conflict(modifiers, &key)? {
@@ -466,31 +620,68 @@ pub async fn set_command_hotkey(
         key: key.clone(),
     };
 
-    // Save to database
-    manager.save_hotkey(&config)?;
+    let previous = manager
+        .get_all_hotkeys()?
+        .into_iter()
+        .find(|saved| saved.command_id == command_id);
+    if previous.is_some() {
+        manager.unregister_shortcut(&app, &command_id)?;
+    }
 
-    // Unregister old shortcut if exists
-    let _ = manager.unregister_shortcut(&app, &command_id);
+    if let Err(register_error) = register_config(&manager, &app, &config) {
+        if let Some(previous) = previous.as_ref() {
+            if let Err(restore_error) = register_config(&manager, &app, previous) {
+                return Err(format!(
+                    "{register_error}; failed to restore prior hotkey: {restore_error}"
+                ));
+            }
+        }
+        return Err(register_error);
+    }
 
-    // Register new shortcut
-    let mods = modifiers_from_bits(modifiers).ok_or("Invalid modifiers")?;
-    let code = string_to_code(&key).ok_or("Invalid key code")?;
-    let shortcut = Shortcut::new(Some(mods), code);
-
-    manager.register_shortcut(&app, command_id, shortcut)?;
-
+    if let Err(persist_error) = manager.save_hotkey(&config) {
+        let cleanup = manager.unregister_shortcut(&app, &command_id);
+        let restore = previous
+            .as_ref()
+            .map(|old| register_config(&manager, &app, old));
+        return match (cleanup, restore) {
+            (Ok(()), Some(Err(restore_error))) => Err(format!(
+                "{persist_error}; failed to restore prior hotkey: {restore_error}"
+            )),
+            (Err(cleanup_error), _) => Err(format!(
+                "{persist_error}; failed to roll back live hotkey: {cleanup_error}"
+            )),
+            _ => Err(persist_error),
+        };
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn remove_command_hotkey(app: AppHandle, command_id: String) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
+    if is_automation_command_id(&command_id) {
+        return Err("Automation hotkeys are managed by their automation".into());
+    }
 
-    // Unregister from Tauri
+    let saved = manager
+        .get_all_hotkeys()?
+        .into_iter()
+        .find(|config| config.command_id == command_id);
+
+    // Unregister from Tauri before removing persisted state.
     manager.unregister_shortcut(&app, &command_id)?;
 
-    // Remove from database
-    manager.remove_hotkey(&command_id)?;
+    if let Err(error) = manager.remove_hotkey(&command_id) {
+        if let Some(saved) = saved {
+            if let Err(restore_error) = register_config(&manager, &app, &saved) {
+                return Err(format!(
+                    "{error}; failed to restore live hotkey: {restore_error}"
+                ));
+            }
+        }
+        return Err(error);
+    }
 
     Ok(())
 }
@@ -508,25 +699,294 @@ pub async fn check_hotkey_conflict(
 #[tauri::command]
 pub async fn reset_hotkeys_to_defaults(app: AppHandle) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
-
-    // Get all current hotkeys and unregister them
-    let current = manager.get_all_hotkeys()?;
-    for config in current {
-        let _ = manager.unregister_shortcut(&app, &config.command_id);
-        let _ = manager.remove_hotkey(&config.command_id);
+    let mut previous = manager.get_all_hotkeys()?;
+    // Saved rows can include shortcuts we failed to acquire at startup.
+    // Rollback should restore exactly the registrations we actually owned.
+    {
+        let live = manager.registered.lock().map_err(|e| e.to_string())?;
+        previous.retain(|c| {
+            is_automation_command_id(&c.command_id) || live.contains_key(&c.command_id)
+        });
     }
-
-    // Apply defaults
     let defaults = get_default_hotkeys();
-    for config in defaults {
-        manager.save_hotkey(&config)?;
+    reset_bindings_with(
+        &previous,
+        &defaults,
+        |config| manager.unregister_shortcut(&app, &config.command_id),
+        |config| register_config(&manager, &app, config),
+        || manager.replace_generic_hotkeys(&defaults),
+    )
+}
 
-        let mods = modifiers_from_bits(config.modifiers).ok_or("Invalid modifiers")?;
-        let code = string_to_code(&config.key).ok_or("Invalid key code")?;
-        let shortcut = Shortcut::new(Some(mods), code);
+#[cfg(test)]
+mod binding_lifecycle_tests {
+    use super::{replace_binding_with, reset_bindings_with, HotkeyConfig, HotkeyManager};
+    use rusqlite::{params, Connection};
+    use std::cell::{Cell, RefCell};
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Arc, Mutex};
 
-        let _ = manager.register_shortcut(&app, config.command_id, shortcut);
+    fn config(command_id: &str, modifiers: u8, key: &str) -> HotkeyConfig {
+        HotkeyConfig {
+            command_id: command_id.into(),
+            hotkey: format!("{modifiers}+{key}"),
+            modifiers,
+            key: key.into(),
+        }
     }
 
-    Ok(())
+    #[test]
+    fn failed_registration_does_not_persist_or_cleanup_unowned_binding() {
+        let persisted = RefCell::new(false);
+        let cleanup_called = RefCell::new(false);
+        let result = replace_binding_with::<(), _, _, _>(
+            || Err("occupied".into()),
+            || {
+                *persisted.borrow_mut() = true;
+                Ok(())
+            },
+            |_| {
+                *cleanup_called.borrow_mut() = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("occupied".into()));
+        assert!(!*persisted.borrow());
+        assert!(!*cleanup_called.borrow());
+    }
+
+    #[test]
+    fn failed_persistence_unregisters_new_binding() {
+        let cleaned = RefCell::new(None);
+        let result = replace_binding_with(
+            || Ok("new-binding"),
+            || Err("disk full".into()),
+            |binding| {
+                *cleaned.borrow_mut() = Some(binding);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("disk full".into()));
+        assert_eq!(*cleaned.borrow(), Some("new-binding"));
+    }
+
+    #[test]
+    fn failed_unregister_reports_stale_binding_cleanup() {
+        let result = replace_binding_with(
+            || Ok(7),
+            || Err("write failed".into()),
+            |_| Err("os refused unregister".into()),
+        );
+        assert_eq!(
+            result,
+            Err("write failed; failed to roll back live hotkey: os refused unregister".into())
+        );
+    }
+
+    #[test]
+    fn reset_replaces_conflicting_generic_shortcut_and_keeps_automation_out_of_scope() {
+        let previous = vec![
+            config("custom:other", 3, "KeyL"),
+            config("automation:run:keep", 3, "KeyJ"),
+        ];
+        let defaults = vec![config("builtin:lock-screen", 3, "KeyL")];
+        let live = RefCell::new(HashSet::from(["custom:other".to_string()]));
+        let persisted = Cell::new(false);
+
+        reset_bindings_with(
+            &previous,
+            &defaults,
+            |config| {
+                assert!(live.borrow_mut().remove(&config.command_id));
+                Ok(())
+            },
+            |config| {
+                assert!(live.borrow_mut().insert(config.command_id.clone()));
+                Ok(())
+            },
+            || {
+                persisted.set(true);
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            *live.borrow(),
+            HashSet::from(["builtin:lock-screen".to_string()])
+        );
+        assert!(persisted.get());
+    }
+
+    #[test]
+    fn reset_checks_automation_conflicts_before_touching_live_shortcuts() {
+        let previous = [
+            config("custom:first", 1, "KeyX"),
+            config("automation:run:keep", 3, "KeyL"),
+        ];
+        let result = reset_bindings_with(
+            &previous,
+            &[config("builtin:lock-screen", 3, "KeyL")],
+            |_| panic!("unexpected unregister"),
+            |_| panic!("unexpected register"),
+            || panic!("unexpected save"),
+        );
+        assert!(result.unwrap_err().contains("automation:run:keep"));
+    }
+
+    #[test]
+    fn reset_registration_failure_restores_previous_live_bindings_without_persisting() {
+        let previous = vec![config("custom:a", 1, "KeyA"), config("custom:b", 1, "KeyB")];
+        let defaults = vec![
+            config("builtin:a", 2, "KeyA"),
+            config("builtin:b", 2, "KeyB"),
+        ];
+        let live = RefCell::new(HashSet::from([
+            "custom:a".to_string(),
+            "custom:b".to_string(),
+        ]));
+        let persist_called = Cell::new(false);
+
+        let result = reset_bindings_with(
+            &previous,
+            &defaults,
+            |config| {
+                assert!(live.borrow_mut().remove(&config.command_id));
+                Ok(())
+            },
+            |config| {
+                if config.command_id == "builtin:b" {
+                    return Err("occupied by automation".into());
+                }
+                assert!(live.borrow_mut().insert(config.command_id.clone()));
+                Ok(())
+            },
+            || {
+                persist_called.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(result.unwrap_err().contains("builtin:b"));
+        assert_eq!(
+            *live.borrow(),
+            HashSet::from(["custom:a".to_string(), "custom:b".to_string()])
+        );
+        assert!(!persist_called.get());
+    }
+
+    #[test]
+    fn reset_unregistration_failure_restores_already_removed_bindings() {
+        let previous = vec![config("custom:a", 1, "KeyA"), config("custom:b", 1, "KeyB")];
+        let defaults = vec![config("builtin:a", 2, "KeyA")];
+        let live = RefCell::new(HashSet::from([
+            "custom:a".to_string(),
+            "custom:b".to_string(),
+        ]));
+        let persist_called = Cell::new(false);
+
+        let result = reset_bindings_with(
+            &previous,
+            &defaults,
+            |config| {
+                if config.command_id == "custom:b" {
+                    return Err("OS refused unregister".into());
+                }
+                assert!(live.borrow_mut().remove(&config.command_id));
+                Ok(())
+            },
+            |config| {
+                assert!(live.borrow_mut().insert(config.command_id.clone()));
+                Ok(())
+            },
+            || {
+                persist_called.set(true);
+                Ok(())
+            },
+        );
+
+        assert!(result.unwrap_err().contains("custom:b"));
+        assert_eq!(
+            *live.borrow(),
+            HashSet::from(["custom:a".to_string(), "custom:b".to_string()])
+        );
+        assert!(!persist_called.get());
+    }
+
+    #[test]
+    fn reset_persistence_failure_restores_previous_live_bindings() {
+        let previous = vec![config("custom:a", 1, "KeyA")];
+        let defaults = vec![config("builtin:a", 2, "KeyA")];
+        let live = RefCell::new(HashSet::from(["custom:a".to_string()]));
+
+        let result = reset_bindings_with(
+            &previous,
+            &defaults,
+            |config| {
+                assert!(live.borrow_mut().remove(&config.command_id));
+                Ok(())
+            },
+            |config| {
+                assert!(live.borrow_mut().insert(config.command_id.clone()));
+                Ok(())
+            },
+            || Err("database unavailable".into()),
+        );
+
+        assert!(result.unwrap_err().contains("database unavailable"));
+        assert_eq!(*live.borrow(), HashSet::from(["custom:a".to_string()]));
+    }
+
+    #[test]
+    fn generic_persistence_replacement_preserves_automation_rows_and_rolls_back() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE hotkeys (
+                    command_id TEXT NOT NULL UNIQUE,
+                    hotkey TEXT NOT NULL,
+                    modifiers INTEGER NOT NULL,
+                    key TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO hotkeys (command_id, hotkey, modifiers, key) VALUES (?1, ?2, ?3, ?4)",
+                params!["custom:old", "1+KeyA", 1, "KeyA"],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO hotkeys (command_id, hotkey, modifiers, key) VALUES (?1, ?2, ?3, ?4)",
+                params!["automation:run:keep", "1+KeyB", 1, "KeyB"],
+            )
+            .unwrap();
+        let manager = HotkeyManager {
+            store: Arc::new(Mutex::new(connection)),
+            registered: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let defaults = vec![config("builtin:new", 2, "KeyC")];
+        manager.replace_generic_hotkeys(&defaults).unwrap();
+        assert_eq!(
+            manager.get_all_hotkeys().unwrap(),
+            vec![
+                config("automation:run:keep", 1, "KeyB"),
+                defaults[0].clone()
+            ]
+        );
+
+        let duplicate_defaults = vec![config("builtin:dupe", 2, "KeyD"); 2];
+        assert!(manager
+            .replace_generic_hotkeys(&duplicate_defaults)
+            .is_err());
+        assert_eq!(
+            manager.get_all_hotkeys().unwrap(),
+            vec![
+                config("automation:run:keep", 1, "KeyB"),
+                defaults[0].clone()
+            ]
+        );
+    }
 }

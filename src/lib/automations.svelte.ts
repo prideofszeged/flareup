@@ -30,6 +30,7 @@ export type Automation = AutomationInput & {
 
 export type AutomationSummary = {
 	id: string;
+	updatedAt: string;
 	name: string;
 	description: string | null;
 	icon: string | null;
@@ -37,6 +38,7 @@ export type AutomationSummary = {
 	trusted: boolean;
 	triggerType: string;
 	triggerSummary: string;
+	triggerError?: string | null;
 	actionCount: number;
 	lastRunAt: string | null;
 	lastRunStatus: RunStatus | null;
@@ -49,6 +51,7 @@ export type AutomationRunStep = {
 	actionIndex: number;
 	actionType: string;
 	status: RunStatus;
+	exitCode: number | null;
 	startedAt: string;
 	finishedAt: string | null;
 	durationMs: number | null;
@@ -134,8 +137,12 @@ class AutomationsStore {
 		return invoke<void>('automation_set_enabled', { id, enabled });
 	}
 
-	runNow(id: string, input: string | null = null) {
-		return invoke<AutomationRun>('automation_run_now', { id, input });
+	retryTrigger(id: string, revision: string) {
+		return invoke<void>('automation_retry_trigger', { id, revision });
+	}
+
+	runNow(id: string, input: string | null, revision: string) {
+		return invoke<AutomationRun>('automation_run_now', { id, input, revision });
 	}
 
 	cancelRun(runId: string) {

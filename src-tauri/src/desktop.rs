@@ -139,6 +139,30 @@ impl DesktopFileManager {
         })
     }
 
+    pub fn resolve(id: &str) -> Option<App> {
+        let (id, path) = Self::entries(&Self::get_app_directories())
+            .into_iter()
+            .find(|(candidate, _)| candidate == id)?;
+        Self::parse_desktop_file(id, path)
+    }
+
+    pub fn entry_revision(path: &Path) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(path.as_os_str().as_encoded_bytes());
+        hash.update([0]);
+        hash.update(fs::read(path).ok()?);
+        Some(hex::encode(hash.finalize()))
+    }
+
+    pub fn launch_approved(id: &str, revision: &str) -> Result<(), String> {
+        let app = Self::resolve(id).ok_or("Desktop entry unavailable")?;
+        if Self::entry_revision(&app.desktop_file).as_deref() != Some(revision) {
+            return Err("Desktop entry changed. Approve it again.".into());
+        }
+        Self::launch_file(&app.desktop_file, None)
+    }
+
     // Resolve IDs against the current roots. Do not accept a path or an Exec
     // command from the webview, or use an outdated path from the disk cache.
     pub fn launch(id: &str, target: Option<&str>) -> Result<(), String> {
@@ -150,7 +174,11 @@ impl DesktopFileManager {
             .into_iter()
             .find(|(candidate, _)| candidate == id)
             .ok_or("Application removed. Refresh applications and choose again.")?;
-        let info = gio::DesktopAppInfo::from_filename(&path)
+        Self::launch_file(&path, target)
+    }
+
+    fn launch_file(path: &Path, target: Option<&str>) -> Result<(), String> {
+        let info = gio::DesktopAppInfo::from_filename(path)
             .ok_or("The desktop entry is invalid or its executable is missing.")?;
         if info.is_hidden() || !info.should_show() {
             return Err("This application is hidden in the current desktop session.".into());

@@ -3,6 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CommandPalette from './CommandPalette.svelte';
+import { useCommandPaletteActions, type UnifiedItem } from '$lib/command-palette.svelte';
 import { type PluginInfo } from '@flare/protocol';
 import type { App } from '$lib/apps.svelte';
 import type { Quicklink } from '$lib/quicklinks.svelte';
@@ -518,6 +519,137 @@ describe('CommandPalette.svelte', () => {
 	});
 
 	describe('6. Keyboard Navigation', () => {
+		it('runs a manually selected automation with the revision refreshed after a successful toggle', async () => {
+			const stalePlugin = {
+				...mockPlugins[0],
+				title: 'Daily cleanup',
+				pluginPath: 'automation:run:automation-1',
+				enabled: true,
+				updatedAt: 'revision-1'
+			};
+			const item: UnifiedItem = {
+				type: 'plugin',
+				id: stalePlugin.pluginPath,
+				data: stalePlugin,
+				score: 1
+			};
+			const run = vi.fn();
+			const refresh = vi.fn(async () => {
+				item.data = { ...stalePlugin, enabled: false, updatedAt: 'revision-2' };
+			});
+			const actions = useCommandPaletteActions({
+				selectedItem: () => item,
+				searchText: () => '',
+				onRunPlugin: run,
+				onAutomationChanged: refresh,
+				onExecuteAiCommand: vi.fn(),
+				resetState: vi.fn(),
+				focusArgumentInput: vi.fn()
+			});
+
+			await actions.handleToggleAutomationEnabled();
+			await actions.activateItem(item);
+
+			expect(mockedCore.invoke).toHaveBeenCalledWith('automation_set_enabled', {
+				id: 'automation-1',
+				enabled: false
+			});
+			expect(refresh).toHaveBeenCalledOnce();
+			expect(run).toHaveBeenCalledWith(item.data);
+			expect(run.mock.calls[0][0].updatedAt).toBe('revision-2');
+		});
+
+		it('runs an exact typed alias from the refreshed automation after toggle', async () => {
+			const stalePlugin = {
+				...mockPlugins[0],
+				title: 'Daily cleanup',
+				pluginPath: 'automation:run:automation-1',
+				triggerAlias: 'clean',
+				updatedAt: 'revision-1'
+			};
+			const item: UnifiedItem = {
+				type: 'plugin',
+				id: stalePlugin.pluginPath,
+				data: stalePlugin,
+				score: 1
+			};
+			const run = vi.fn();
+			const refresh = vi.fn(async () => {
+				item.data = {
+					...stalePlugin,
+					enabled: true,
+					triggerAlias: 'clean-now',
+					updatedAt: 'revision-2'
+				};
+			});
+			const query = 'clean-now';
+			const actions = useCommandPaletteActions({
+				selectedItem: () => item,
+				searchText: () => query,
+				onRunPlugin: run,
+				onAutomationChanged: refresh,
+				onExecuteAiCommand: vi.fn(),
+				resetState: vi.fn(),
+				focusArgumentInput: vi.fn()
+			});
+
+			await actions.handleToggleAutomationEnabled();
+			await actions.activateItem(item);
+
+			expect(refresh).toHaveBeenCalledOnce();
+			expect(run).toHaveBeenCalledWith(item.data, { typedAliasQuery: query });
+			expect(run.mock.calls[0][0].updatedAt).toBe('revision-2');
+		});
+
+		it('does not refresh the palette when the toggle command fails', async () => {
+			const item: UnifiedItem = {
+				type: 'plugin',
+				id: 'automation:run:automation-1',
+				data: { ...mockPlugins[0], pluginPath: 'automation:run:automation-1', enabled: true },
+				score: 1
+			};
+			const refresh = vi.fn();
+			const actions = useCommandPaletteActions({
+				selectedItem: () => item,
+				searchText: () => '',
+				onRunPlugin,
+				onAutomationChanged: refresh,
+				onExecuteAiCommand: vi.fn(),
+				resetState: vi.fn(),
+				focusArgumentInput: vi.fn()
+			});
+			mockedCore.invoke.mockRejectedValueOnce(new Error('toggle failed'));
+
+			await expect(actions.handleToggleAutomationEnabled()).rejects.toThrow('toggle failed');
+			expect(refresh).not.toHaveBeenCalled();
+		});
+
+		it('passes only an exact typed alias as an explicit typed activation', async () => {
+			const automation = {
+				...mockPlugins[0],
+				title: 'Daily cleanup',
+				pluginPath: 'automation:run:automation-1',
+				triggerAlias: 'zxqfgh',
+				triggerSummary: 'Alias: zxqfgh'
+			} as PluginInfo & { triggerAlias: string };
+			render(CommandPalette, { plugins: [automation], onRunPlugin });
+			const input = await screen.findByPlaceholderText('Search for apps and commands...');
+
+			await user.type(input, 'zxqfg');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).not.toHaveBeenCalled();
+
+			await user.clear(input);
+			await user.type(input, 'Daily cleanup');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).toHaveBeenLastCalledWith(automation);
+
+			await user.clear(input);
+			await user.type(input, '  ZXQFGH  ');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).toHaveBeenLastCalledWith(automation, { typedAliasQuery: 'ZXQFGH' });
+		});
+
 		it('should move selection down with ArrowDown key', async () => {
 			render(CommandPalette, { plugins: mockPlugins, onRunPlugin });
 			const listItems = await screen.findAllByTestId('list-item');

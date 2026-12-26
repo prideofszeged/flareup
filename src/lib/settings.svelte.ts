@@ -41,6 +41,8 @@ export interface AppSettings {
 	automationEnableScheduleTriggers: boolean;
 	automationEnableTypedTriggers: boolean;
 	automationEnableLocalWebhooks: boolean;
+	localCommandsEnabled: boolean;
+	localCommandApprovals: Record<string, string>;
 }
 
 class SettingsStore {
@@ -84,7 +86,9 @@ class SettingsStore {
 		automationRunLogRetentionDays: 30,
 		automationEnableScheduleTriggers: true,
 		automationEnableTypedTriggers: true,
-		automationEnableLocalWebhooks: false
+		automationEnableLocalWebhooks: false,
+		localCommandsEnabled: false,
+		localCommandApprovals: {}
 	});
 
 	private loaded = $state(false);
@@ -92,7 +96,12 @@ class SettingsStore {
 	async loadSettings() {
 		try {
 			const settings = await invoke<AppSettings>('get_app_settings');
-			this.settings = settings;
+			this.settings = {
+				...this.settings,
+				...settings,
+				localCommandsEnabled: settings.localCommandsEnabled ?? false,
+				localCommandApprovals: settings.localCommandApprovals ?? {}
+			};
 			this.loaded = true;
 		} catch (error) {
 			console.error('Failed to load app settings:', error);
@@ -111,8 +120,14 @@ class SettingsStore {
 	}
 
 	async updateSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]) {
+		const previous = this.settings[key];
 		this.settings[key] = value;
-		await this.saveSettings();
+		try {
+			await this.saveSettings();
+		} catch (error) {
+			this.settings[key] = previous;
+			throw error;
+		}
 	}
 
 	async resetToDefaults() {

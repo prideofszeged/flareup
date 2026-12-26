@@ -175,6 +175,9 @@ pub struct AutomationSummary {
     pub trusted: bool,
     pub trigger_type: String,
     pub trigger_summary: String,
+    #[serde(default)]
+    pub trigger_error: Option<String>,
+    pub updated_at: String,
     pub action_count: usize,
     pub last_run_at: Option<String>,
     pub last_run_status: Option<RunStatus>,
@@ -231,6 +234,7 @@ pub struct AutomationRunStep {
     pub started_at: String,
     pub finished_at: Option<String>,
     pub duration_ms: Option<i64>,
+    pub exit_code: Option<u32>,
     pub stdout: Option<String>,
     pub stderr: Option<String>,
     pub error_message: Option<String>,

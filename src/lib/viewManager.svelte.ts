@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { extensionsStore } from './components/extensions/store.svelte';
 import { fetch } from '@tauri-apps/plugin-http';
 import { ExtensionSchema, type Extension } from '$lib/store';
+import { settingsStore } from '$lib/settings.svelte';
 
 export type Snippet = {
 	id: number;
@@ -167,11 +168,30 @@ class ViewManager {
 		this.showCommandPalette();
 	};
 
-	runPlugin = async (plugin: PluginInfo) => {
+	runPlugin = async (
+		plugin: PluginInfo & { updatedAt?: string },
+		activation?: { typedAliasQuery?: string; source?: 'manual' | 'external' }
+	) => {
 		if (plugin.pluginPath.startsWith('automation:run:')) {
+			if (activation?.source === 'external') {
+				console.warn('[Automation] Ignored non-manual automation activation');
+				return;
+			}
 			const id = plugin.pluginPath.slice('automation:run:'.length);
 			try {
-				await invoke('automation_run_now', { id, input: null });
+				// Rust checks the current saved revision and trigger policy at dispatch.
+				if (!plugin.updatedAt) throw new Error('Refresh the automation list');
+				if (activation?.typedAliasQuery !== undefined) {
+					if (!settingsStore.settings.automationEnableTypedTriggers)
+						throw new Error('Typed triggers disabled');
+					await invoke('automation_run_typed', {
+						id,
+						alias: activation.typedAliasQuery.trim(),
+						revision: plugin.updatedAt
+					});
+				} else {
+					await invoke('automation_run_now', { id, input: null, revision: plugin.updatedAt });
+				}
 				await invoke('show_hud', { title: `Running: ${plugin.title}` });
 			} catch (error) {
 				console.error('[ERROR] Automation run failed:', error);
@@ -493,7 +513,7 @@ class ViewManager {
 
 	confirmRunCommand = () => {
 		if (this.commandToConfirm) {
-			this.runPlugin(this.commandToConfirm);
+			this.runPlugin(this.commandToConfirm, { source: 'external' });
 			this.commandToConfirm = null;
 		}
 	};

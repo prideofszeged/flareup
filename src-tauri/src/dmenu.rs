@@ -35,6 +35,30 @@ pub enum Commands {
         #[arg(short = 'f', long = "fn")]
         font: Option<String>,
     },
+    /// Query or run an approved workflow through the running Flare process
+    Command {
+        #[command(subcommand)]
+        action: CommandAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CommandAction {
+    List,
+    Describe { id: String },
+    Run { id: String },
+    Status { run_id: String },
+}
+
+impl From<CommandAction> for crate::command_transport::Request {
+    fn from(action: CommandAction) -> Self {
+        match action {
+            CommandAction::List => Self::List {},
+            CommandAction::Describe { id } => Self::Describe { id },
+            CommandAction::Run { id } => Self::Run { id },
+            CommandAction::Status { run_id } => Self::Status { run_id },
+        }
+    }
 }
 
 /// Holds the state for a dmenu session
@@ -93,6 +117,28 @@ impl DmenuSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_local_command_forms() {
+        assert!(matches!(
+            Cli::try_parse_from(["flare", "command", "list"])
+                .unwrap()
+                .command,
+            Some(Commands::Command {
+                action: CommandAction::List
+            })
+        ));
+        assert!(
+            matches!(Cli::try_parse_from(["flare", "command", "describe", "safe-id"]).unwrap().command, Some(Commands::Command { action: CommandAction::Describe { id } }) if id == "safe-id")
+        );
+        assert!(
+            matches!(Cli::try_parse_from(["flare", "command", "run", "safe-id"]).unwrap().command, Some(Commands::Command { action: CommandAction::Run { id } }) if id == "safe-id")
+        );
+        assert!(
+            matches!(Cli::try_parse_from(["flare", "command", "status", "run-id"]).unwrap().command, Some(Commands::Command { action: CommandAction::Status { run_id } }) if run_id == "run-id")
+        );
+        assert!(Cli::try_parse_from(["flare", "command", "run", "id", "extra"]).is_err());
+    }
 
     #[test]
     fn test_dmenu_session_empty() {

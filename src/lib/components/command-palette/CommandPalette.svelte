@@ -28,10 +28,11 @@
 
 	type Props = {
 		plugins: PluginInfo[];
-		onRunPlugin: (plugin: PluginInfo) => void;
+		onRunPlugin: (plugin: PluginInfo, activation?: { typedAliasQuery: string }) => void;
+		onAutomationChanged?: () => void | Promise<void>;
 	};
 
-	let { plugins, onRunPlugin }: Props = $props();
+	let { plugins, onRunPlugin, onAutomationChanged }: Props = $props();
 
 	const { apps: installedApps } = $derived(appsStore);
 	const duplicateNames = $derived.by(() => {
@@ -94,7 +95,9 @@
 
 	const actions = useCommandPaletteActions({
 		selectedItem: () => selectedItem,
+		searchText: () => searchText,
 		onRunPlugin,
+		onAutomationChanged,
 		onExecuteAiCommand: handleExecuteAiCommand,
 		resetState,
 		focusArgumentInput

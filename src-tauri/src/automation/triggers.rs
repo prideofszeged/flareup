@@ -12,9 +12,13 @@ pub fn register_hotkey(
     automation_id: &str,
     modifiers: u32,
     key: &str,
+    revision: &str,
 ) -> Result<(), String> {
     let manager = app_handle.state::<HotkeyManager>();
     let command_id = automation_command_id(automation_id);
+    if !(1..=15).contains(&modifiers) {
+        return Err("Invalid hotkey modifiers".into());
+    }
     let modifiers = modifiers as u8;
     tracing::debug!(
         target: "automation",
@@ -43,15 +47,37 @@ pub fn register_hotkey(
     let tauri_key = hotkey_manager::string_to_code(key).ok_or("Invalid key")?;
     let shortcut = tauri_plugin_global_shortcut::Shortcut::new(Some(tauri_mods), tauri_key);
 
-    manager.save_hotkey(&HotkeyConfig {
+    let config = HotkeyConfig {
         command_id: command_id.clone(),
         hotkey: hotkey_display,
         modifiers,
         key: key.to_string(),
-    })?;
+    };
 
-    let _ = manager.unregister_shortcut(app_handle, &command_id);
-    manager.register_shortcut(app_handle, command_id, shortcut)?;
+    // The manager detaches the previous revision before editing. On a failed
+    // detach, never leave two callbacks owning a single workflow ID.
+    manager.unregister_shortcut(app_handle, &command_id)?;
+    let saved_revision = revision.to_owned();
+    let saved_id = automation_id.to_owned();
+    hotkey_manager::replace_binding_with(
+        || {
+            manager.register_shortcut_with_handler(app_handle, command_id.clone(), shortcut,
+            move |app, _| {
+                let app = app.clone();
+                let id = saved_id.clone();
+                let revision = saved_revision.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(manager) = app.try_state::<crate::AutomationManager>() {
+                        if let Err(error) = manager.run_hotkey(id.clone(), revision).await {
+                            tracing::warn!(target: "automation", automation_id = %id, %error, "Hotkey-triggered automation failed");
+                        }
+                    }
+                });
+            })
+        },
+        || manager.save_hotkey(&config),
+        |()| manager.unregister_shortcut(app_handle, &command_id),
+    )?;
     tracing::info!(
         target: "automation",
         automation_id = %automation_id,
@@ -72,7 +98,11 @@ pub fn unregister_hotkey(app_handle: &tauri::AppHandle, automation_id: &str) -> 
         "Unregistering automation hotkey"
     );
     manager.unregister_shortcut(app_handle, &command_id)?;
-    manager.remove_hotkey(&command_id)?;
+    if let Err(error) = manager.remove_hotkey(&command_id) {
+        return Err(format!(
+            "Hotkey was unregistered but its saved configuration could not be removed: {error}"
+        ));
+    }
     tracing::info!(
         target: "automation",
         automation_id = %automation_id,
