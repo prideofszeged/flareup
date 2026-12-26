@@ -48,3 +48,10 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - GIO dispatch handles application launches, quicklink targets, desktop IDs in extensions and optional application targets in automations. An existing automation using a literal executable keeps its previous behavior. A failed launch preserves the query and exposes **Refresh and retry**. Usage is recorded after dispatch.
 - Local frontend checks passed with 47 tests. Rust formatting passed. The offline native environment lacks a locked dependency, so check the PR's native job. A temporary argument recorder verified the desktop service handles quoted paths, percent escapes, a file with spaces and an HTTPS URI.
 - Manual checks still needed on Cinnamon X11 and GNOME Wayland include actual Firefox window activation, shortcut focus, preferences and calculator behavior.
+
+## Follow-up — keyboard focus after switching views
+
+- The user confirmed Firefox launched on the installed baseline. Switching to Quick Kill left the search field unfocused. Quick Kill, Process Manager, Jump Mode and the shared search header now explicitly focus the input on entry and recover lost focus on activation. Menu and quicklink scopes release when their view is removed.
+- Shortcut activation focuses the native window and webview directly. The delayed mouse click has been removed. Quick Kill handles search shortcuts on the input and avoids duplicate actions from nested buttons. The port dialog takes focus and returns it to the previous control on close.
+- Local `./init.sh` passed type checking, lint and 55 frontend tests, including eight new keyboard regressions. The tests mock all process actions. Rust formatting passed. Native tests and package installation run on GitHub.
+- Desktop check for the preview on Cinnamon X11 and GNOME Wayland: open Quick Kill from the palette, type `fire` immediately without clicking, then press Escape. Avoid Enter while a real app is selected. Repeat after hiding and showing Flare, check Process Manager and its Ctrl+K dialog, then try file search and clipboard history.

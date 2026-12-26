@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { viewManager } from '$lib/viewManager.svelte';
+	import { focusPrimary } from '$lib/focus.svelte';
 	import { onMount } from 'svelte';
 
 	interface WindowInfo {
@@ -58,14 +59,20 @@
 		}
 	}
 
-	function handleKeydown(event: KeyboardEvent) {
+	function handleEscape(event: KeyboardEvent) {
+		if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) {
+			event.preventDefault();
+			viewManager.showCommandPalette();
+		}
+	}
+
+	function handleSearchKeydown(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing) return;
 		switch (event.key) {
-			case 'Escape':
-				viewManager.showCommandPalette();
-				break;
 			case 'ArrowDown':
 				event.preventDefault();
-				selectedIndex = Math.min(selectedIndex + 1, filteredWindows.length - 1);
+				if (filteredWindows.length)
+					selectedIndex = Math.min(selectedIndex + 1, filteredWindows.length - 1);
 				break;
 			case 'ArrowUp':
 				event.preventDefault();
@@ -73,7 +80,7 @@
 				break;
 			case 'Enter':
 				event.preventDefault();
-				if (filteredWindows[selectedIndex]) {
+				if (!event.repeat && filteredWindows[selectedIndex]) {
 					killWindow(filteredWindows[selectedIndex], event.shiftKey);
 				}
 				break;
@@ -90,7 +97,7 @@
 	});
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window on:keydown={handleEscape} />
 
 <div class="quick-kill">
 	<header class="header">
@@ -99,7 +106,14 @@
 	</header>
 
 	<div class="search-bar">
-		<input type="text" placeholder="Search applications..." bind:value={searchQuery} />
+		<input
+			use:focusPrimary
+			type="text"
+			aria-label="Search applications"
+			placeholder="Search applications..."
+			bind:value={searchQuery}
+			onkeydown={handleSearchKeydown}
+		/>
 	</div>
 
 	{#if error}
@@ -120,9 +134,10 @@
 					tabindex="0"
 					onclick={() => killWindow(window)}
 					onkeydown={(event) => {
+						if (event.target !== event.currentTarget || event.isComposing) return;
 						if (event.key === 'Enter' || event.key === ' ') {
 							event.preventDefault();
-							killWindow(window);
+							if (!event.repeat) killWindow(window, event.shiftKey);
 						}
 					}}
 				>

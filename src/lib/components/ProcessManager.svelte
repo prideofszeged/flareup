@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { viewManager } from '$lib/viewManager.svelte';
-	import { onMount } from 'svelte';
+	import { focusPrimary } from '$lib/focus.svelte';
+	import { onMount, tick } from 'svelte';
 
 	interface ProcessInfo {
 		pid: number;
@@ -37,7 +38,23 @@
 
 	// Kill port modal state
 	let showKillPortModal = $state(false);
-	let killPortInput = $state('');
+	let killPortInput = $state<number | undefined>();
+	let killPortTrigger: HTMLElement | null = null;
+
+	function openKillPort() {
+		killPortTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		showKillPortModal = true;
+	}
+
+	async function closeKillPort() {
+		showKillPortModal = false;
+		const trigger = killPortTrigger;
+		killPortTrigger = null;
+		await tick();
+		if (trigger?.isConnected && document.activeElement === document.body) {
+			trigger.focus({ preventScroll: true });
+		}
+	}
 
 	async function loadProcesses(query = searchQuery) {
 		isLoading = true;
@@ -107,17 +124,17 @@
 	}
 
 	async function handleQuickKillPort() {
-		const port = parseInt(killPortInput.trim(), 10);
-		if (isNaN(port) || port < 1 || port > 65535) {
+		const port = killPortInput;
+		if (port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
 			error = 'Invalid port number (1-65535)';
 			return;
 		}
 
-		showKillPortModal = false;
+		void closeKillPort();
 		try {
 			await invoke('port_kill_process', { port, signal: 'soft' });
 			await invoke('show_hud', { title: `Process on port ${port} killed` });
-			killPortInput = '';
+			killPortInput = undefined;
 			await loadPorts();
 		} catch (e) {
 			error = String(e);
@@ -125,10 +142,11 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.defaultPrevented || event.isComposing) return;
 		if (showKillPortModal) {
 			if (event.key === 'Escape') {
 				event.preventDefault();
-				showKillPortModal = false;
+				void closeKillPort();
 			}
 			return;
 		}
@@ -138,11 +156,12 @@
 
 		switch (event.key) {
 			case 'Escape':
+				event.preventDefault();
 				viewManager.showCommandPalette();
 				break;
 			case 'ArrowDown':
 				event.preventDefault();
-				selectedIndex = Math.min(selectedIndex + 1, maxIndex);
+				if (maxIndex >= 0) selectedIndex = Math.min(selectedIndex + 1, maxIndex);
 				break;
 			case 'ArrowUp':
 				event.preventDefault();
@@ -154,6 +173,7 @@
 				selectedIndex = 0;
 				break;
 			case 'Enter':
+				if (event.target instanceof HTMLButtonElement || event.repeat) return;
 				event.preventDefault();
 				if (items[selectedIndex]) {
 					if (activeTab === 'processes') {
@@ -168,7 +188,8 @@
 				break;
 			case 'k':
 				if (event.ctrlKey) {
-					showKillPortModal = true;
+					event.preventDefault();
+					openKillPort();
 				}
 				break;
 		}
@@ -217,6 +238,7 @@
 				loadProcesses(query);
 			}
 		}, 300);
+		return () => clearTimeout(searchTimeout);
 	});
 
 	$effect(() => {
@@ -232,15 +254,11 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-<div class="process-manager">
+<div class="process-manager" inert={showKillPortModal}>
 	<header class="header">
 		<button class="back-button" onclick={() => viewManager.showCommandPalette()}> ← Back </button>
 		<h1>Process Manager</h1>
-		<button
-			class="kill-port-btn"
-			onclick={() => (showKillPortModal = true)}
-			title="Quick Kill Port (Ctrl+K)"
-		>
+		<button class="kill-port-btn" onclick={openKillPort} title="Quick Kill Port (Ctrl+K)">
 			Kill Port
 		</button>
 	</header>
@@ -261,6 +279,7 @@
 	{#if activeTab === 'processes'}
 		<div class="search-bar">
 			<input
+				use:focusPrimary
 				type="text"
 				placeholder="Search processes by name, command, or PID..."
 				bind:value={searchQuery}
@@ -383,23 +402,24 @@
 			type="button"
 			class="modal-backdrop"
 			aria-label="Close kill port modal"
-			onclick={() => (showKillPortModal = false)}
+			onclick={closeKillPort}
 		></button>
 		<div class="modal" role="dialog" aria-modal="true" aria-labelledby="kill-port-modal-title">
 			<h2 id="kill-port-modal-title">Kill Process on Port</h2>
 			<input
+				use:focusPrimary
 				type="number"
 				placeholder="Enter port number (e.g., 3000)"
 				bind:value={killPortInput}
 				onkeydown={(e) => {
-					if (e.key === 'Enter') {
+					if (e.key === 'Enter' && !e.isComposing && !e.repeat) {
 						e.preventDefault();
 						handleQuickKillPort();
 					}
 				}}
 			/>
 			<div class="modal-actions">
-				<button class="cancel-btn" onclick={() => (showKillPortModal = false)}> Cancel </button>
+				<button class="cancel-btn" onclick={closeKillPort}> Cancel </button>
 				<button class="confirm-btn" onclick={handleQuickKillPort}>Kill</button>
 			</div>
 		</div>

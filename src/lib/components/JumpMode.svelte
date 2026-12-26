@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
+	import { focusPrimary } from '$lib/focus.svelte';
 	import { viewManager } from '$lib/viewManager.svelte';
 
 	let searchQuery = $state('');
@@ -9,13 +10,9 @@
 	let isSearching = $state(false);
 	let error = $state<string | null>(null);
 	let isFdAvailable = $state(true);
-	let searchInput: HTMLInputElement;
 	let debounceTimer: number;
 
 	onMount(async () => {
-		// Focus the input when component mounts
-		searchInput?.focus();
-
 		// Check if fd is available
 		try {
 			isFdAvailable = await invoke<boolean>('jump_mode_is_available');
@@ -141,7 +138,7 @@
 	<div class="search-header">
 		<div class="search-icon">🔍</div>
 		<input
-			bind:this={searchInput}
+			use:focusPrimary
 			type="text"
 			class="search-input"
 			placeholder="Jump to file... (type path fragments like 'src lib com')"

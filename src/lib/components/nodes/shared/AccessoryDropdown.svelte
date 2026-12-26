@@ -69,13 +69,7 @@
 		}
 	});
 
-	$effect(() => {
-		if (open) {
-			focusManager.requestFocus(scopeId);
-		} else {
-			focusManager.releaseFocus(scopeId);
-		}
-	});
+	$effect(() => focusManager.trackScope(scopeId, open));
 
 	function onSelect(value: string) {
 		if (!isControlled) {

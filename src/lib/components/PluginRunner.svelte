@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { setContext, tick } from 'svelte';
+	import { setContext } from 'svelte';
 	import MainLayout from '$lib/components/layout/MainLayout.svelte';
 	import Header from '$lib/components/layout/Header.svelte';
 	import Content from '$lib/components/layout/Content.svelte';
@@ -7,7 +7,6 @@
 	import path from 'path';
 	import ActionBar from './nodes/shared/ActionBar.svelte';
 	import NodeRenderer from './NodeRenderer.svelte';
-	import { focusManager } from '$lib/focus.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { sidecarService } from '$lib/sidecar.svelte';
 	import HeaderInput from './HeaderInput.svelte';
@@ -26,7 +25,6 @@
 	const rootNode = $derived(uiTree.get(rootNodeId!));
 	const selectedItemNode = $derived(uiTree.get(selectedNodeId!));
 	let searchText = $state('');
-	let searchInputEl: HTMLInputElement | null = $state(null);
 	const icon = $derived(currentRunningPlugin?.icon);
 	const navigationTitle = $derived(
 		(rootNode?.props.navigationTitle as string | undefined) ?? currentRunningPlugin?.title
@@ -64,14 +62,6 @@
 	}
 
 	$effect(() => {
-		if (focusManager.activeScope === 'main-input') {
-			tick().then(() => {
-				searchInputEl?.focus();
-			});
-		}
-	});
-
-	$effect(() => {
 		if (rootNode) {
 			handleDispatch(rootNode.id, 'onSearchTextChange', [searchText]);
 		}
@@ -90,7 +80,6 @@
 					<HeaderInput
 						placeholder={(rootNode.props.searchBarPlaceholder as string) ?? 'Search...'}
 						bind:value={searchText}
-						bind:ref={searchInputEl}
 						autofocus
 						class="!pl-2.5"
 					/>

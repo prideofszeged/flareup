@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { onMount, tick } from 'svelte';
+	import { onMount } from 'svelte';
 	import BaseList from './BaseList.svelte';
 	import ListItemBase from './nodes/shared/ListItemBase.svelte';
 	import MainLayout from './layout/MainLayout.svelte';
@@ -13,7 +13,6 @@
 	let caseInsensitive = $state(false);
 	let selectedIndex = $state(0);
 	let listElement: HTMLElement | null = $state(null);
-	let searchInputEl: HTMLInputElement | null = $state(null);
 
 	const filteredItems = $derived(() => {
 		if (!searchText) {
@@ -45,10 +44,6 @@
 		items = itemsData;
 		prompt = promptData;
 		caseInsensitive = caseInsensitiveData;
-
-		// Focus the input after mounting
-		await tick();
-		searchInputEl?.focus();
 	});
 
 	async function handleSelect(item: string) {
@@ -79,7 +74,7 @@
 			<HeaderInput
 				placeholder={prompt || 'Select an option...'}
 				bind:value={searchText}
-				bind:ref={searchInputEl}
+				autofocus
 			/>
 		</Header>
 	{/snippet}

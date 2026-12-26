@@ -427,6 +427,16 @@ describe('CommandPalette.svelte', () => {
 			expect(mainInput).toHaveValue('');
 		});
 
+		it('releases the argument field when another view replaces the palette', async () => {
+			quicklinksStore.quicklinks = [mockQuicklinks.find((q) => q.link.includes('{argument}'))!];
+			const palette = render(CommandPalette, { plugins: [], onRunPlugin });
+			const argument = await screen.findByPlaceholderText('Query');
+			await user.keyboard('{Enter}');
+			await waitFor(() => expect(argument).toHaveFocus());
+			palette.unmount();
+			expect(focusManager.activeScope).toBe('main-input');
+		});
+
 		it('should hide the argument input on Escape', async () => {
 			const complexQuicklink = mockQuicklinks.find((q) => q.link.includes('{argument}'))!;
 			quicklinksStore.quicklinks = [complexQuicklink];

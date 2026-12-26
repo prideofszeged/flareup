@@ -13,13 +13,7 @@
 	let open = $state(false);
 	const scopeId = `action-menu-${crypto.randomUUID()}`;
 
-	$effect(() => {
-		if (open) {
-			focusManager.requestFocus(scopeId);
-		} else {
-			focusManager.releaseFocus(scopeId);
-		}
-	});
+	$effect(() => focusManager.trackScope(scopeId, open));
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'k' && (e.ctrlKey || e.metaKey)) {
