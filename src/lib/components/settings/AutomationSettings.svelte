@@ -7,6 +7,22 @@
 	import LocalCommandSettings from './LocalCommandSettings.svelte';
 
 	const { settings } = $derived(settingsStore);
+	let policyError = $state('');
+	async function changePolicy(
+		key:
+			| 'localCommandsEnabled'
+			| 'automationEngineEnabled'
+			| 'automationEnableScheduleTriggers'
+			| 'automationEnableTypedTriggers',
+		enabled: boolean
+	) {
+		policyError = '';
+		try {
+			await settingsStore.updateSetting(key, enabled);
+		} catch (error) {
+			policyError = String(error);
+		}
+	}
 
 	function updateIntSetting(
 		key:
@@ -25,6 +41,7 @@
 <div class="h-full overflow-y-auto px-6 py-4">
 	<h2 class="mb-6 text-lg font-semibold">Automation Settings</h2>
 
+	{#if policyError}<p role="alert" class="text-destructive mb-3 text-sm">{policyError}</p>{/if}
 	<SettingSection title="Engine" description="Core automation runtime switches">
 		<SettingItem
 			label="Enable Automation Engine"
@@ -33,8 +50,7 @@
 			{#snippet control()}
 				<Checkbox
 					checked={settings.automationEngineEnabled}
-					onCheckedChange={(checked) =>
-						settingsStore.updateSetting('automationEngineEnabled', checked === true)}
+					onCheckedChange={(checked) => changePolicy('automationEngineEnabled', checked === true)}
 				/>
 			{/snippet}
 		</SettingItem>
@@ -43,7 +59,7 @@
 				<Checkbox
 					checked={settings.automationEnableScheduleTriggers}
 					onCheckedChange={(checked) =>
-						settingsStore.updateSetting('automationEnableScheduleTriggers', checked === true)}
+						changePolicy('automationEnableScheduleTriggers', checked === true)}
 				/>
 			{/snippet}
 		</SettingItem>
@@ -52,7 +68,7 @@
 				<Checkbox
 					checked={settings.automationEnableTypedTriggers}
 					onCheckedChange={(checked) =>
-						settingsStore.updateSetting('automationEnableTypedTriggers', checked === true)}
+						changePolicy('automationEnableTypedTriggers', checked === true)}
 				/>
 			{/snippet}
 		</SettingItem>
@@ -78,8 +94,7 @@
 			{#snippet control()}
 				<Checkbox
 					checked={settings.localCommandsEnabled}
-					onCheckedChange={(checked) =>
-						settingsStore.updateSetting('localCommandsEnabled', checked === true)}
+					onCheckedChange={(checked) => changePolicy('localCommandsEnabled', checked === true)}
 				/>
 			{/snippet}
 		</SettingItem>

@@ -50,4 +50,11 @@ Only enabled, trusted, saved workflows consisting of fixed HUD messages, delays 
 
 Keep the exact phrase-to-ID mapping in VoiceDesk. Use its existing lock, cancellation and dry-run guards. Pass a fixed argument vector to its runner, for example `ctx.runner.run(["flare", "command", "run", approved_id], timeout=8)`. Never derive the ID by splicing in transcript text. Do not fall back to another launcher on an uncertain result. For dry run, show the mapped action locally without invoking `run`. Keep existing window detection for an already running application.
 
-The separate VoiceDesk client is a follow-up. The package check in `scripts/check-local-commands.py` uses a disposable profile, session bus and virtual display. It exercises the installed CLI with a harmless desktop entry and a delay-only workflow.
+[The reference adapter](../scripts/voicedesk_flare.py) accepts a guarded runner, a phrase and a local map. For example, with an approved Firefox ID:
+
+```python
+bindings = {"open firefox": "desktop:firefox_firefox.desktop"}
+outcome = dispatch(ctx.runner, phrase, bindings)
+```
+
+It rejects unmatched or ambiguous phrases, honors dry runs and reports an uncertain result without retrying. Wiring the adapter into the separate VoiceDesk application is a follow-up. The package check in `scripts/check-local-commands.py` uses a disposable profile, session bus and virtual display. It exercises the installed CLI with a harmless desktop entry and a delay-only workflow.

@@ -139,10 +139,34 @@ impl AutomationManager {
         }
     }
 
+    pub fn apply_settings(
+        &self,
+        manager: &SettingsManager,
+        new: &AppSettings,
+    ) -> Result<(), String> {
+        let old = manager.get_settings().map_err(|e| e.to_string())?;
+        let triggers_changed = old.automation_engine_enabled != new.automation_engine_enabled
+            || old.automation_enable_schedule_triggers != new.automation_enable_schedule_triggers;
+        if !triggers_changed {
+            return manager.save_settings(new).map_err(|e| e.to_string());
+        }
+        // Don't change the stored switches until registration changes can be serialized.
+        let _guard = self.begin_transition()?;
+        manager.save_settings(new).map_err(|e| e.to_string())?;
+        if let Err(error) = self.reconcile_settings(&old, new) {
+            manager
+                .save_settings(&old)
+                .map_err(|e| format!("{error}; settings rollback failed: {e}"))?;
+            self.reconcile_settings(new, &old)
+                .map_err(|e| format!("{error}; registration rollback failed: {e}"))?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     // Reconcile changed sources independently. A broken shortcut cannot prevent
     // unrelated schedules or shortcuts from being restored.
-    pub fn reconcile_settings(&self, old: &AppSettings, new: &AppSettings) -> Result<(), String> {
-        let _guard = self.begin_transition()?;
+    fn reconcile_settings(&self, old: &AppSettings, new: &AppSettings) -> Result<(), String> {
         let mut failures = Vec::new();
         for a in self.enabled_automations()? {
             let active = |s: &AppSettings| {
@@ -695,27 +719,34 @@ impl AutomationManager {
         origin.validate(&automation, &self.automation_settings())?;
         let run_id = uuid::Uuid::new_v4().to_string();
         let started_at = chrono::Utc::now().to_rfc3339();
-        // External commands have no input variables. Never read desktop context on their behalf.
-        let (clipboard, selection, latest_download_path) = if matches!(origin, Origin::Command(_)) {
-            (None, None, None)
+        // Resolve only the desktop context that the saved actions reference.
+        // In particular a shortcut containing a delay must never read a selection.
+        let fields = if matches!(origin, Origin::Command(_)) {
+            String::new()
         } else {
-            let clipboard = arboard::Clipboard::new()
-                .ok()
-                .and_then(|mut clipboard| clipboard.get_text().ok());
-            let selection = {
-                let text = get_text();
-                if text.trim().is_empty() {
-                    None
-                } else {
-                    Some(text)
-                }
-            };
-            let latest_download_path = downloads::downloads_get_latest()
-                .ok()
-                .flatten()
-                .map(|item| item.path);
-            (clipboard, selection, latest_download_path)
+            serde_json::to_string(&automation.actions).map_err(|e| e.to_string())?
         };
+        let clipboard = fields
+            .contains("{clipboard}")
+            .then(|| {
+                arboard::Clipboard::new()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok())
+            })
+            .flatten();
+        let selection = fields
+            .contains("{selection}")
+            .then(get_text)
+            .filter(|text| !text.trim().is_empty());
+        let latest_download_path = fields
+            .contains("{download.latest.path}")
+            .then(|| {
+                downloads::downloads_get_latest()
+                    .ok()
+                    .flatten()
+                    .map(|item| item.path)
+            })
+            .flatten();
         tracing::debug!(
             target: "automation",
             automation_id = %id,
@@ -950,7 +981,18 @@ impl AutomationManager {
                     run_id: row.get(1)?,
                     action_id: row.get(2)?,
                     action_index: row.get(3)?,
-                    action_type: row.get(4)?,
+                    action_type: {
+                        let stored: String = row.get(4)?;
+                        if stored.starts_with('{') {
+                            serde_json::from_str::<ActionType>(&stored)
+                                .ok()
+                                .map(|action| super::actions::action_type_name(&action))
+                                .unwrap_or("unknown")
+                                .to_owned()
+                        } else {
+                            stored
+                        }
+                    },
                     status: parse_run_status(&row.get::<_, String>(5)?)
                         .unwrap_or(RunStatus::Failed),
                     started_at: row.get(6)?,

@@ -102,8 +102,6 @@ export function useCommandPaletteItems({
 				'data.title',
 				'data.pluginTitle',
 				'data.description',
-
-				'data.triggerSummary',
 				'data.name',
 				'data.comment',
 				'data.link',

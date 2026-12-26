@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     os::unix::fs::{FileTypeExt, MetadataExt},
-    os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
     time::Duration,
 };
@@ -94,69 +93,52 @@ fn peer_is_current_user(stream: &UnixStream) -> bool {
 }
 
 pub fn start(app: AppHandle) {
-    std::thread::Builder::new()
-        .name("flare-command-socket".into())
-        .spawn(move || {
-            let Ok(path) = socket_path() else {
-                return;
-            };
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
-                return;
-            };
-            runtime.block_on(async move {
-                if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-                    if !metadata.file_type().is_socket() || metadata.uid() != current_uid() {
-                        return;
-                    }
-                    match StdUnixStream::connect(&path) {
-                        Ok(_) => return,
-                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-                            if std::fs::remove_file(&path).is_err() {
-                                return;
-                            }
-                        }
-                        Err(_) => return,
-                    }
-                }
-                let Ok(listener) = UnixListener::bind(&path) else {
-                    return;
-                };
-                use std::os::unix::fs::PermissionsExt;
-                if std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).is_err()
-                {
-                    return;
-                }
-                let limit = std::sync::Arc::new(Semaphore::new(MAX_CONNECTIONS));
-                loop {
-                    let Ok((stream, _)) = listener.accept().await else {
-                        continue;
-                    };
-                    let permit = match limit.clone().try_acquire_owned() {
-                        Ok(p) => p,
-                        Err(_) => continue,
-                    };
-                    let app = app.clone();
-                    tokio::spawn(async move {
-                        let _permit = permit;
-                        let _ = handle_stream(stream, move |request| {
-                            let app = app.clone();
-                            async move {
-                                tokio::task::spawn_blocking(move || {
-                                    crate::local_commands::dispatch(&app, request)
-                                })
-                                .await
-                                .map_err(|_| "internal_error")?
-                            }
-                        })
-                        .await;
-                    });
-                }
-            });
-        })
-        .ok();
+    tauri::async_runtime::spawn(async move {
+        let Ok(path) = socket_path() else {
+            tracing::warn!("Local commands require a private XDG_RUNTIME_DIR");
+            return;
+        };
+        if let Err(error) = serve(app, &path).await {
+            tracing::warn!(%error, "Local commands unavailable");
+        }
+    });
+}
+
+async fn serve(app: AppHandle, path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Ok(metadata) = std::fs::symlink_metadata(path) {
+        // Never unlink a regular file, a symlink or another running service.
+        if metadata.file_type().is_socket()
+            && metadata.uid() == current_uid()
+            && matches!(timeout(IO_TIMEOUT, UnixStream::connect(path)).await,
+                Ok(Err(ref error)) if error.kind() == std::io::ErrorKind::ConnectionRefused)
+        {
+            std::fs::remove_file(path)?;
+        }
+    }
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let limit = std::sync::Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let Ok(permit) = limit.clone().try_acquire_owned() else {
+            continue;
+        };
+        let app = app.clone();
+        tokio::spawn(async move {
+            let _ = handle_stream(stream, move |request| async move {
+                tokio::task::spawn_blocking(move || {
+                    // A timeout cannot abort an in-progress desktop dispatch.
+                    // Keep it counted until the worker actually stops.
+                    let _permit = permit;
+                    crate::local_commands::dispatch(&app, request)
+                })
+                .await
+                .map_err(|_| "internal_error")?
+            })
+            .await;
+        });
+    }
 }
 
 async fn handle_stream<F, Fut>(mut stream: UnixStream, dispatch: F) -> Result<(), ()>
@@ -201,7 +183,10 @@ where
 }
 
 async fn write_response(stream: &mut UnixStream, response: Response) -> Result<(), ()> {
-    let bytes = serde_json::to_vec(&response).map_err(|_| ())?;
+    let mut bytes = serde_json::to_vec(&response).map_err(|_| ())?;
+    if bytes.len() > MAX_FRAME {
+        bytes = serde_json::to_vec(&Response::failure("response_too_large")).map_err(|_| ())?;
+    }
     stream.write_u32(bytes.len() as u32).await.map_err(|_| ())?;
     stream.write_all(&bytes).await.map_err(|_| ())?;
     stream.shutdown().await.map_err(|_| ())
@@ -239,7 +224,10 @@ pub async fn client(request: Request) -> Result<Response, &'static str> {
             .await
             .map_err(|_| "service_unavailable")?;
         let response: Response = serde_json::from_slice(&frame).map_err(|_| "invalid_response")?;
-        if response.version != 1 {
+        if response.version != 1
+            || response.ok != response.data.is_some()
+            || response.ok == response.error.is_some()
+        {
             return Err("invalid_response");
         }
         Ok(response)

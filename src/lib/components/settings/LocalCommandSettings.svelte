@@ -76,9 +76,9 @@
 
 <div class="space-y-3">
 	<p class="text-muted-foreground text-xs">
-		Local commands work only while Flare is running and use apps available to this user, including
-		VoiceDesk. Workflow approvals expire after edits. Only enabled, trusted workflows with fixed
-		HUD, delay, and desktop app actions are available.
+		While Flare is running, any app under your Linux account, including VoiceDesk, can run approved
+		commands. Changes to a desktop entry or workflow require approval again. Eligible workflows must
+		be enabled and trusted and can only show a fixed message, wait, or open a desktop app.
 	</p>
 	<div class="flex gap-2">
 		<Input aria-label="Search local commands" bind:value={query} placeholder="Search commands" />
@@ -121,7 +121,7 @@
 	{#if commands.length > 0 && visibleCommands.length === 0}
 		<p class="text-muted-foreground text-sm">No commands match this search.</p>
 	{/if}
-	{#if staleApprovals.length > 0}
+	{#if !loading && !error && staleApprovals.length > 0}
 		<div class="border-t pt-3">
 			<h4 class="mb-2 text-sm font-medium">Stale approvals</h4>
 			<p class="text-muted-foreground mb-2 text-xs">

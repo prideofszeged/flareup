@@ -16,11 +16,13 @@ on:
       - '.github/actions/native/**'
       - '.github/workflows/deb.yml'
       - 'scripts/check-local-commands.py'
+      - 'scripts/voicedesk_flare.py'
   pull_request:
     paths:
       - '.github/actions/native/**'
       - '.github/workflows/deb.yml'
       - 'scripts/check-local-commands.py'
+      - 'scripts/voicedesk_flare.py'
 
 permissions:
   contents: read

@@ -7,6 +7,9 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from types import SimpleNamespace
+
+from voicedesk_flare import dispatch
 
 
 def wait_for(check, label, seconds=15):
@@ -46,6 +49,15 @@ def check(profile):
         assert reply["version"] == 1 and reply["ok"] == (error is None), reply
         assert reply.get("error") == error, reply
         return reply.get("data")
+
+    class Client:
+        dry = False
+        count = 0
+
+        def run(self, argv, timeout):
+            self.count += 1
+            result = subprocess.run(argv, env=env, text=True, capture_output=True, timeout=timeout)
+            return SimpleNamespace(code=result.returncode, ok=result.returncode == 0, out=result.stdout)
 
     def start():
         child = subprocess.Popen(["/usr/bin/flare"], env=env, stdout=subprocess.DEVNULL)
@@ -108,13 +120,22 @@ def check(profile):
         assert cli("describe", app)["kind"] == "application"
         cli("run", "/bin/true", error="not_approved")
         assert not marker.exists()
-        assert cli("run", app)["status"] == "dispatched"
+        client = Client()
+        bindings = {"open fixture": app, "start morning": workflow}
+        assert dispatch(client, "open", bindings).state == "unmatched"
+        assert dispatch(client, "open fixture", {**bindings, "Open Fixture": workflow}).state == "ambiguous"
+        client.dry = True
+        assert dispatch(client, "open fixture", bindings).state == "dry_run"
+        client.dry = False
+        assert client.count == 0
+        assert dispatch(client, "Open Fixture", bindings).state == "dispatched"
+        assert client.count == 1
         wait_for(marker.exists, "harmless desktop fixture")
         entry.write_text(entry.read_text().replace("Fixture", "Changed"))
         cli("run", app, error="not_approved")
-        receipt = cli("run", workflow)
-        assert receipt["status"] == "accepted"
-        wait_for(lambda: cli("status", receipt["runId"])["status"] == "succeeded", "workflow")
+        receipt = dispatch(client, "start morning", bindings)
+        assert receipt.state == "accepted" and client.count == 2
+        wait_for(lambda: cli("status", receipt.run_id)["status"] == "succeeded", "workflow")
         print("PASS: opt-in, desktop dispatch, changed entry, workflow receipt and status")
         with sqlite3.connect(store / "automations.sqlite") as db:
             def runs():

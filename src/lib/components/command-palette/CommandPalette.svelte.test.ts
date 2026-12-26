@@ -523,19 +523,25 @@ describe('CommandPalette.svelte', () => {
 				...mockPlugins[0],
 				title: 'Daily cleanup',
 				pluginPath: 'automation:run:automation-1',
-				triggerAlias: 'cleanup'
+				triggerAlias: 'zxqfgh',
+				triggerSummary: 'Alias: zxqfgh'
 			} as PluginInfo & { triggerAlias: string };
 			render(CommandPalette, { plugins: [automation], onRunPlugin });
 			const input = await screen.findByPlaceholderText('Search for apps and commands...');
 
-			await user.type(input, 'clean');
+			await user.type(input, 'zxqfg');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).not.toHaveBeenCalled();
+
+			await user.clear(input);
+			await user.type(input, 'Daily cleanup');
 			await user.keyboard('{Enter}');
 			expect(onRunPlugin).toHaveBeenLastCalledWith(automation);
 
 			await user.clear(input);
-			await user.type(input, '  cleanup  ');
+			await user.type(input, '  ZXQFGH  ');
 			await user.keyboard('{Enter}');
-			expect(onRunPlugin).toHaveBeenLastCalledWith(automation, { typedAliasQuery: 'cleanup' });
+			expect(onRunPlugin).toHaveBeenLastCalledWith(automation, { typedAliasQuery: 'ZXQFGH' });
 		});
 
 		it('should move selection down with ArrowDown key', async () => {

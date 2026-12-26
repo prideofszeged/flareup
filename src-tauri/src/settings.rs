@@ -167,14 +167,6 @@ impl SettingsManager {
         info!("Saved application settings to database");
         Ok(())
     }
-
-    /// Reset settings to defaults
-    pub fn reset_to_defaults(&self) -> Result<AppSettings, AppError> {
-        let defaults = AppSettings::default();
-        self.save_settings(&defaults)?;
-        info!("Reset application settings to defaults");
-        Ok(defaults)
-    }
 }
 
 // Helper struct for database rows
@@ -201,30 +193,14 @@ pub fn get_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
 
 #[tauri::command]
 pub fn save_app_settings(app_handle: AppHandle, settings: AppSettings) -> Result<(), String> {
-    let manager = app_handle.state::<SettingsManager>().inner();
-
-    let previous = manager.get_settings().map_err(|e| e.to_string())?;
-    manager
-        .save_settings(&settings)
-        .map_err(|e| e.to_string())?;
-    if previous.automation_engine_enabled != settings.automation_engine_enabled
-        || previous.automation_enable_schedule_triggers
-            != settings.automation_enable_schedule_triggers
-    {
-        app_handle
-            .state::<crate::AutomationManager>()
-            .reconcile_settings(&previous, &settings)?;
-    }
-    Ok(())
+    app_handle
+        .state::<crate::AutomationManager>()
+        .apply_settings(app_handle.state::<SettingsManager>().inner(), &settings)
 }
 
 #[tauri::command]
 pub fn reset_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
-    let manager = app_handle.state::<SettingsManager>().inner();
-    let previous = manager.get_settings().map_err(|e| e.to_string())?;
-    let defaults = manager.reset_to_defaults().map_err(|e| e.to_string())?;
-    app_handle
-        .state::<crate::AutomationManager>()
-        .reconcile_settings(&previous, &defaults)?;
+    let defaults = AppSettings::default();
+    save_app_settings(app_handle, defaults.clone())?;
     Ok(defaults)
 }

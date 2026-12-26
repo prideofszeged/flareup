@@ -129,6 +129,21 @@ describe('AutomationsView.svelte', () => {
 		expect(store.update).not.toHaveBeenCalled();
 	});
 
+	it('runs exactly the revision returned by Save and run', async () => {
+		const saved = { ...(await store.get('auto-1')), name: 'New title', updatedAt: 'new-revision' };
+		store.get.mockClear();
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'New title');
+		store.update.mockResolvedValueOnce(saved);
+		store.get.mockResolvedValueOnce(saved);
+		await user.click(screen.getByRole('button', { name: 'Run saved' }));
+		await user.click(await screen.findByRole('button', { name: 'Save and run' }));
+		await waitFor(() => expect(store.runNow).toHaveBeenCalledWith('auto-1', null, 'new-revision'));
+		expect(store.runNow).toHaveBeenCalledTimes(1);
+	});
+
 	it('does not run when saving the changed draft fails', async () => {
 		(store.update as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('save failed'));
 		render(AutomationsView, { onBack: vi.fn() });
