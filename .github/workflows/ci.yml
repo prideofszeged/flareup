@@ -43,7 +43,8 @@ jobs:
       - name: Prepare Soulver wrapper
         run: |
           cp /usr/share/swift/usr/lib/swift/linux/*.so src-tauri/SoulverWrapper/Vendor/SoulverCore-linux
-          swift build -c release --package-path src-tauri/SoulverWrapper
+          cd src-tauri/SoulverWrapper
+          swift build -c release
       - run: cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
         env:
