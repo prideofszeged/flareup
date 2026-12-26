@@ -130,21 +130,37 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter sidecar build
+      - name: Restore Swift runtime and wrapper
+        uses: actions/cache@v4
+        id: swift-libs
+        with:
+          path: ${{ runner.temp }}/flare-swift
+          key: flare-swift-6.1.2-ubuntu24-${{ runner.arch }}-v1-${{ hashFiles('src-tauri/SoulverWrapper/**') }}
       - uses: swift-actions/setup-swift@v2
+        if: steps.swift-libs.outputs.cache-hit != 'true'
         with:
           swift-version: '6.1.2'
-      - name: Prepare Soulver wrapper
+      - name: Build Swift wrapper on cache miss
+        if: steps.swift-libs.outputs.cache-hit != 'true'
         run: |
           swift --version
-          swift_runtime_dir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
-          echo "SWIFT_LIBDIR=$swift_runtime_dir" >> "$GITHUB_ENV"
-          cp -n "$swift_runtime_dir"/*.so src-tauri/SoulverWrapper/Vendor/SoulverCore-linux/
+          libdir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
+          mkdir -p "$RUNNER_TEMP/flare-swift/runtime"
+          cp "$libdir"/*.so "$RUNNER_TEMP/flare-swift/runtime/"
           cd src-tauri/SoulverWrapper
           swift build -c release
-
+          cp .build/release/libSoulverWrapper.so "$RUNNER_TEMP/flare-swift/"
+      - name: Prepare and verify Swift libraries
+        run: |
+          cd src-tauri/SoulverWrapper
+          mkdir -p .build/release
+          cp "$RUNNER_TEMP/flare-swift/libSoulverWrapper.so" .build/release/
+          cp -n "$RUNNER_TEMP/flare-swift/runtime/"*.so Vendor/SoulverCore-linux/
+          test -s .build/release/libSoulverWrapper.so
+          test -s Vendor/SoulverCore-linux/libswiftCore.so
       - name: Build Debian package
         run: |
-          export LD_LIBRARY_PATH="$SWIFT_LIBDIR:$PWD/src-tauri/SoulverWrapper/.build/release:$PWD/src-tauri/SoulverWrapper/Vendor/SoulverCore-linux"
+          export LD_LIBRARY_PATH="$PWD/src-tauri/SoulverWrapper/.build/release:$PWD/src-tauri/SoulverWrapper/Vendor/SoulverCore-linux"
           pnpm tauri build --ci --bundles deb -- --locked
       - name: Verify package and build ID
         run: |
@@ -162,6 +178,7 @@ jobs:
       - name: Test package installation
         run: |
           sudo apt-get install -y --no-remove ./src-tauri/target/release/bundle/deb/flare_1.5.0_amd64.deb
+          sudo apt-get install -y --no-remove --reinstall ./src-tauri/target/release/bundle/deb/flare_1.5.0_amd64.deb
           installed="$(/usr/bin/flare --version)"
           echo "$installed"
           [[ "$installed" == "flare 1.5.0+g2407f69a"* ]]
