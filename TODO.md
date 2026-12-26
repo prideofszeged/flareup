@@ -2,6 +2,8 @@
 
 Generated: 2025-12-26
 
+2026-12-26 verification update: draft PR #7 passed frontend checks and 42 tests plus 124 Rust tests on the pinned CI toolchain. This historical triage report does not establish installed GNOME Wayland behavior; see `ROADMAP.md` and `progress.md` for current release gates.
+
 ## Critical Bugs (Potential Crashes) - FIXED
 
 ### 1. ~~Encryption Key Corruption Panic~~ ✅ FIXED
@@ -24,11 +26,11 @@ Generated: 2025-12-26
 **Issue:** `if result.is_err() || !result.unwrap().status.success()`
 **Fix Applied:** Changed to idiomatic `result.map_or(true, |output| !output.status.success())`
 
-### 4. Future Rust Incompatibility
+### 4. Rust Toolchain Incompatibility
 
 **Dependency:** `wl-clipboard-rs v0.8.1`
-**Issue:** Contains code that will be rejected by future Rust versions
-**Action:** Monitor for updates to `wl-clipboard-rs`
+**Issue:** Rust 1.100+ rejects an inferred `collect()` type in the locked 0.8.1 dependency.
+**Action:** CI pins Rust 1.99.0. Upgrade or patch the dependency before lifting the pin.
 
 ## ESLint Errors - ALL FIXED ✅
 
