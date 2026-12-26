@@ -1,4 +1,4 @@
-name: Package Flare 2407f69a
+name: Measure Flare 2407f69a build times
 
 on:
   push:
@@ -8,6 +8,94 @@ permissions:
   contents: read
 
 jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2407f69a8c7ba415b0c6c5d9de894c64834eb4e5
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Check formatting and lint in parallel
+        run: |
+          pnpm exec prettier --check . &
+          fmt=$!
+          pnpm exec eslint . &
+          lint=$!
+          status=0
+          wait "$fmt" || status=1
+          wait "$lint" || status=1
+          exit "$status"
+      - run: pnpm test
+
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2407f69a8c7ba415b0c6c5d9de894c64834eb4e5
+          persist-credentials: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf libxdo-dev \
+            libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter sidecar build
+      - name: Restore Swift runtime and wrapper
+        uses: actions/cache@v4
+        id: swift-libs
+        with:
+          path: ${{ runner.temp }}/flare-swift
+          key: flare-swift-6.1.2-ubuntu24-${{ runner.arch }}-v1-${{ hashFiles('src-tauri/SoulverWrapper/**') }}
+      - uses: swift-actions/setup-swift@v2
+        if: steps.swift-libs.outputs.cache-hit != 'true'
+        with:
+          swift-version: '6.1.2'
+      - name: Build Swift wrapper on cache miss
+        if: steps.swift-libs.outputs.cache-hit != 'true'
+        run: |
+          swift --version
+          libdir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
+          mkdir -p "$RUNNER_TEMP/flare-swift/runtime"
+          cp "$libdir"/*.so "$RUNNER_TEMP/flare-swift/runtime/"
+          cd src-tauri/SoulverWrapper
+          swift build -c release
+          cp .build/release/libSoulverWrapper.so "$RUNNER_TEMP/flare-swift/"
+      - name: Prepare and verify Swift libraries
+        run: |
+          cd src-tauri/SoulverWrapper
+          mkdir -p .build/release
+          cp "$RUNNER_TEMP/flare-swift/libSoulverWrapper.so" .build/release/
+          cp -n "$RUNNER_TEMP/flare-swift/runtime/"*.so Vendor/SoulverCore-linux/
+          test -s .build/release/libSoulverWrapper.so
+          test -s Vendor/SoulverCore-linux/libswiftCore.so
+      - run: cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/src-tauri/SoulverWrapper/.build/release:${{ github.workspace }}/src-tauri/SoulverWrapper/Vendor/SoulverCore-linux
+
   deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -71,15 +159,6 @@ jobs:
           echo "$version"
           [[ "$version" == "flare 1.5.0+g2407f69a"* ]]
           sha256sum "$package" | tee SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flare-2407f69a-amd64
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/deb/SHA256SUMS
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
       - name: Test package installation
         run: |
           sudo apt-get install -y --no-remove ./src-tauri/target/release/bundle/deb/flare_1.5.0_amd64.deb
