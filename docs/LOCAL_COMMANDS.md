@@ -44,7 +44,7 @@ Exit 0 indicates a successful request. Exit 1 reports a transport or dispatch er
 
 ## Workflow limits
 
-Only enabled, trusted, saved workflows consisting of fixed HUD messages, delays and desktop-ID app opens are eligible. The engine must be enabled. Approving a workflow approves its fixed steps. Prompts remain in effect. Placeholders, shell commands, arbitrary executables, file operations, key injection, process control, nested commands and custom variables are excluded. Command runs skip clipboard and selection capture. A disabled trigger can still be tested manually in the editor.
+Only enabled, trusted, saved workflows consisting of fixed HUD messages, delays and desktop-ID app opens are eligible. The engine must be enabled. Approving a workflow approves its fixed steps. Flare records the desktop entries it uses and checks them again at launch, including after a delay or confirmation. A changed entry invalidates the workflow approval. The workflow approval does not grant separate access to those apps. Prompts remain in effect. Placeholders, shell commands, arbitrary executables, file operations, key injection, process control, nested commands and custom variables are excluded. Command runs skip clipboard and selection capture. A disabled trigger can still be tested manually in the editor.
 
 ## VoiceDesk client
 
@@ -57,4 +57,4 @@ bindings = {"open firefox": "desktop:firefox_firefox.desktop"}
 outcome = dispatch(ctx.runner, phrase, bindings)
 ```
 
-It rejects unmatched or ambiguous phrases, honors dry runs and reports an uncertain result without retrying. Wiring the adapter into the separate VoiceDesk application is a follow-up. The package check in `scripts/check-local-commands.py` uses a disposable profile, session bus and virtual display. It exercises the installed CLI with a harmless desktop entry and a delay-only workflow.
+It rejects unmatched or ambiguous phrases, honors dry runs and reports an uncertain result without retrying. Wiring the adapter into the separate VoiceDesk application is a follow-up. The package check in `scripts/check-local-commands.py` uses a disposable profile, session bus and virtual display. It exercises the installed CLI with a harmless desktop entry and workflows that exercise delays and changes to a desktop entry.

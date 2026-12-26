@@ -12,14 +12,19 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use tauri::{AppHandle, Manager};
+
+pub(crate) type AppRevisions = BTreeMap<String, String>;
 
 #[derive(Debug, Serialize)]
 pub struct Entry {
     id: String,
     name: String,
     kind: &'static str,
-    revision: String,
+    pub(crate) revision: String,
+    #[serde(skip)]
+    pub(crate) apps: AppRevisions,
 }
 
 impl Entry {
@@ -58,10 +63,12 @@ fn eligible(a: &Automation) -> bool {
         })
 }
 
-pub(crate) fn workflow_allowed(a: &Automation, settings: &AppSettings) -> bool {
-    settings.automation_engine_enabled
-        && eligible(a)
-        && approved(settings, &automation_command_id(&a.id), &a.updated_at)
+pub(crate) fn approved_workflow(a: &Automation, settings: &AppSettings) -> Option<Entry> {
+    if !settings.automation_engine_enabled || !settings.local_commands_enabled {
+        return None;
+    }
+    let entry = workflow_entry(a)?;
+    approved(settings, &entry.id, &entry.revision).then_some(entry)
 }
 
 fn settings(app: &AppHandle) -> Result<AppSettings, &'static str> {
@@ -70,13 +77,38 @@ fn settings(app: &AppHandle) -> Result<AppSettings, &'static str> {
         .map_err(|_| "settings_unavailable")
 }
 
-fn workflow_entry(a: Automation) -> Entry {
-    Entry {
-        id: automation_command_id(&a.id),
-        name: a.name,
-        kind: "workflow",
-        revision: a.updated_at,
+fn workflow_entry(a: &Automation) -> Option<Entry> {
+    if !eligible(a) {
+        return None;
     }
+    // An app can be replaced without editing the workflow. Pin the exact
+    // desktop entries, including for launches after a delay or a prompt.
+    let mut apps = AppRevisions::new();
+    for step in &a.actions {
+        if let ActionType::Open { target, .. } = &step.action_type {
+            if !apps.contains_key(target) {
+                let entry = DesktopFileManager::resolve(target)?;
+                apps.insert(
+                    target.clone(),
+                    DesktopFileManager::entry_revision(&entry.desktop_file)?,
+                );
+            }
+        }
+    }
+    let revision = if apps.is_empty() {
+        a.updated_at.clone()
+    } else {
+        use sha2::{Digest, Sha256};
+        let snapshot = serde_json::to_vec(&(&a.updated_at, &apps)).ok()?;
+        hex::encode(Sha256::digest(snapshot))
+    };
+    Some(Entry {
+        id: automation_command_id(&a.id),
+        name: a.name.clone(),
+        kind: "workflow",
+        revision,
+        apps,
+    })
 }
 
 fn application_entry(app: crate::App) -> Option<Entry> {
@@ -86,6 +118,7 @@ fn application_entry(app: crate::App) -> Option<Entry> {
         name: app.name,
         kind: "application",
         revision,
+        apps: AppRevisions::new(),
     })
 }
 
@@ -97,8 +130,8 @@ pub async fn local_command_catalog(app: AppHandle) -> Result<Vec<Entry>, String>
         for summary in manager.list_automations()? {
             if summary.enabled && summary.trusted {
                 let a = manager.get_automation(&summary.id)?;
-                if eligible(&a) {
-                    entries.push(workflow_entry(a));
+                if let Some(entry) = workflow_entry(&a) {
+                    entries.push(entry);
                 }
             }
         }
@@ -120,7 +153,7 @@ fn lookup(manager: &AutomationManager, policy: &AppSettings, id: &str) -> Option
     }
     if let Some(key) = id.strip_prefix(AUTOMATION_COMMAND_PREFIX) {
         let a = manager.get_automation(key).ok()?;
-        return workflow_allowed(&a, policy).then(|| workflow_entry(a));
+        return approved_workflow(&a, policy);
     }
     let item = application_entry(DesktopFileManager::resolve(id)?)?;
     (item.revision == *expected).then_some(item)
@@ -190,23 +223,23 @@ mod tests {
     fn local_access_requires_explicit_approval_of_current_revision() {
         let mut settings = AppSettings::default();
         let mut a = sample();
-        assert!(!workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_none());
         settings
             .local_command_approvals
             .insert(automation_command_id("a1"), "t2".into());
-        assert!(!workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_none());
         settings.local_commands_enabled = true;
-        assert!(workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_some());
         a.updated_at = "changed".into();
-        assert!(!workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_none());
         a = sample();
         a.enabled = false;
-        assert!(!workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_none());
         a = sample();
         a.trusted = false;
-        assert!(!workflow_allowed(&a, &settings));
+        assert!(approved_workflow(&a, &settings).is_none());
         settings.automation_engine_enabled = false;
-        assert!(!workflow_allowed(&sample(), &settings));
+        assert!(approved_workflow(&sample(), &settings).is_none());
     }
 
     #[test]
@@ -244,7 +277,7 @@ mod tests {
             target_type: TargetType::App,
         };
         assert!(eligible(&a));
-        let public = workflow_entry(a).public();
+        let public = workflow_entry(&sample()).unwrap().public();
         assert_eq!(
             public,
             json!({"id":"automation:run:a1","name":"Morning","kind":"workflow"})

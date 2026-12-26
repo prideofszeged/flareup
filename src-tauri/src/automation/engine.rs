@@ -187,6 +187,7 @@ pub async fn execute_run(
     db: Arc<Mutex<Connection>>,
     automation: Automation,
     context: AutomationRunContext,
+    approved_apps: Option<crate::local_commands::AppRevisions>,
 ) {
     let automation_id = automation.id.clone();
     let run_id = context.run_id.clone();
@@ -324,7 +325,7 @@ pub async fn execute_run(
         if !active {
             return;
         }
-        let result = execute_action(&app_handle, &resolved_action).await;
+        let result = execute_action(&app_handle, &resolved_action, approved_apps.as_ref()).await;
 
         if let Some(error) = action_failure(&result) {
             failed_steps += 1;

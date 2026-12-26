@@ -103,9 +103,9 @@
 			"id": "feat-013",
 			"name": "VoiceDesk integration",
 			"description": "Map exact phrases to approved IDs through the guarded runner. Verify cancellation, dry run and observed outcomes.",
-			"dependencies": ["feat-012", "feat-007"],
-			"status": "not-started",
-			"evidence": ""
+			"dependencies": ["feat-012"],
+			"status": "in-progress",
+			"evidence": "scripts/voicedesk_flare.py maps exact phrases to approved IDs. Verified the guarded runner with stubbed launches. Live speech routing and window observation remain in the VoiceDesk client."
 		},
 		{
 			"id": "feat-014",

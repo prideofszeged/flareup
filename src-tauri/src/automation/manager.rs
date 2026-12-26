@@ -4,6 +4,7 @@ use crate::automation::models::*;
 use crate::automation::{schedules, triggers};
 use crate::downloads;
 use crate::hotkey_manager;
+use crate::local_commands::{approved_workflow, AppRevisions};
 use crate::settings::{AppSettings, SettingsManager};
 use futures_util::future::{AbortHandle, Abortable};
 use rusqlite::{params, Connection};
@@ -33,7 +34,11 @@ impl Origin<'_> {
         }
     }
 
-    fn validate(self, a: &Automation, settings: &AppSettings) -> Result<(), String> {
+    fn validate(
+        self,
+        a: &Automation,
+        settings: &AppSettings,
+    ) -> Result<Option<AppRevisions>, String> {
         if !settings.automation_engine_enabled {
             return Err("Automation engine is disabled in settings".into());
         }
@@ -42,7 +47,7 @@ impl Origin<'_> {
                 return Err("Workflow changed. Reload it before running.".into());
             }
             // The editor can deliberately test a workflow with its trigger switched off.
-            return Ok(());
+            return Ok(None);
         }
         if !a.enabled {
             return Err("This trigger is disabled".into());
@@ -59,12 +64,15 @@ impl Origin<'_> {
                 settings.automation_enable_schedule_triggers && revision == a.updated_at
             }
             (Self::Command(revision), _) => {
-                revision == a.updated_at && crate::local_commands::workflow_allowed(a, settings)
+                return approved_workflow(a, settings)
+                    .filter(|entry| entry.revision == revision)
+                    .map(|entry| Some(entry.apps))
+                    .ok_or_else(|| "Workflow changed or no longer approved".to_string());
             }
             _ => false,
         };
         if valid {
-            Ok(())
+            Ok(None)
         } else {
             Err("Trigger is disabled, changed or no longer approved".into())
         }
@@ -716,7 +724,7 @@ impl AutomationManager {
         let _guard = self.begin_transition()?;
         let trigger_source = origin.name();
         let automation = self.get_automation(id)?;
-        origin.validate(&automation, &self.automation_settings())?;
+        let approved_apps = origin.validate(&automation, &self.automation_settings())?;
         let run_id = uuid::Uuid::new_v4().to_string();
         let started_at = chrono::Utc::now().to_rfc3339();
         // Resolve only the desktop context that the saved actions reference.
@@ -796,7 +804,8 @@ impl AutomationManager {
         tauri::async_runtime::spawn(async move {
             let future = Abortable::new(
                 async move {
-                    engine::execute_run(app_handle, db, automation_clone, context).await;
+                    engine::execute_run(app_handle, db, automation_clone, context, approved_apps)
+                        .await;
                 },
                 abort_registration,
             );
@@ -1769,6 +1778,27 @@ mod tests {
         assert!(Origin::Manual(Some("t1")).validate(&a, &policy).is_err());
         policy.automation_engine_enabled = false;
         assert!(Origin::Manual(None).validate(&a, &policy).is_err());
+    }
+
+    #[test]
+    fn command_origin_requires_a_current_approval_and_pins_even_an_empty_app_set() {
+        let mut a = fixture(TriggerConfig::Manual);
+        a.actions.push(AutomationAction {
+            id: "pause".into(),
+            action_type: ActionType::Delay { milliseconds: 10 },
+        });
+        let mut policy = AppSettings::default();
+        policy.local_commands_enabled = true;
+        policy
+            .local_command_approvals
+            .insert(triggers::automation_command_id(&a.id), "t2".into());
+        assert_eq!(
+            Origin::Command("t2").validate(&a, &policy).unwrap(),
+            Some(AppRevisions::new())
+        );
+        assert!(Origin::Command("t1").validate(&a, &policy).is_err());
+        policy.local_command_approvals.clear();
+        assert!(Origin::Command("t2").validate(&a, &policy).is_err());
     }
 
     #[test]

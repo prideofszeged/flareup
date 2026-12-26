@@ -37,9 +37,11 @@ def check(profile):
     marker = profile / "launched"
     entry.write_text("[Desktop Entry]\nType=Application\nName=Fixture\n"
                      f"Exec=/usr/bin/touch {marker}\n")
+    original = entry.read_bytes()
     digest = hashlib.sha256(os.fsencode(entry) + b"\0" + entry.read_bytes()).hexdigest()
     app = "desktop:fixture.desktop"
     workflow = "automation:run:demo"
+    group = "automation:run:group"
 
     def cli(*args, error=None):
         result = subprocess.run(["/usr/bin/flare", "command", *args], env=env,
@@ -95,16 +97,21 @@ def check(profile):
         with sqlite3.connect(store / "automations.sqlite") as db:
             for key, trigger in [
                 ("demo", "manual"),
+                ("group", "manual"),
                 ("shortcut", {"hotkey": {"hotkey": "Ctrl+Alt+J", "modifiers": 3, "key": "KeyJ"}}),
             ]:
+                actions = [{"id": "s", "actionType": {"delay": {"milliseconds": 25}}}]
+                if key == "group":
+                    actions = [
+                        {"id": "pause", "actionType": {"delay": {"milliseconds": 1500}}},
+                        {"id": "launch", "actionType": {"open": {"target": app, "targetType": "app"}}},
+                    ]
                 db.execute("""INSERT INTO automations
                     (id, name, enabled, trusted, trigger_type, trigger_config_json, actions_json,
                      variables_json, failure_policy, created_at, updated_at)
                     VALUES (?,?,1,1,?,?,?,'[]','stop','v1','v1')""",
-                           (key, key, "manual" if key == "demo" else "hotkey",
-                            json.dumps(trigger), json.dumps([
-                                {"id": "s", "actionType": {"delay": {"milliseconds": 25}}}
-                            ])))
+                           (key, key, "hotkey" if key == "shortcut" else "manual",
+                            json.dumps(trigger), json.dumps(actions)))
     finally:
         stop(child)
 
@@ -153,6 +160,34 @@ def check(profile):
             time.sleep(0.5)
             assert runs() == expected
             print("PASS: restart, single hotkey callback, private history, expired approval, disabled trigger")
+
+            # Approve the group alone. Changing a nested app must invalidate it,
+            # even when the change happens after acceptance and before launch.
+            entry.write_bytes(original)
+            snapshot = json.dumps(["v1", {app: digest}], separators=(",", ":")).encode()
+            policy = {"localCommandsEnabled": True, "automationConfirmProcessByDefault": False,
+                      "localCommandApprovals": {group: hashlib.sha256(snapshot).hexdigest()}}
+            with sqlite3.connect(store / "flareup.db") as settings:
+                settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
+                                 (json.dumps(policy),))
+            cli("run", app, error="not_approved")
+            marker.unlink()
+            approved = cli("run", group)["runId"]
+            wait_for(lambda: cli("status", approved)["status"] == "succeeded", "approved group")
+            wait_for(marker.exists, "approved group launch")
+            marker.unlink()
+            pending = cli("run", group)["runId"]
+            entry.write_bytes(original.replace(b"Fixture", b"Replacement"))
+            cli("run", group, error="not_approved")
+
+            def refused():
+                row = db.execute("SELECT status,error_message FROM automation_runs WHERE id=?",
+                                 (pending,)).fetchone()
+                return row[0] == "Failed" and "Desktop entry changed" in (row[1] or "")
+
+            wait_for(refused, "app replacement during a delay")
+            assert not marker.exists()
+            print("PASS: workflow approval pins nested app entries through delayed launch")
     finally:
         stop(child)
 

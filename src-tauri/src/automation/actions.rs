@@ -1,5 +1,6 @@
 use crate::automation::models::*;
 use crate::downloads;
+use crate::local_commands::AppRevisions;
 use crate::process_management::{self, KillSignal};
 use crate::settings::SettingsManager;
 use crate::snippets::input_manager::InputManager;
@@ -15,6 +16,7 @@ use tauri_plugin_opener::{open_path, open_url};
 pub async fn execute_action(
     app_handle: &tauri::AppHandle,
     action: &ActionType,
+    approved_apps: Option<&AppRevisions>,
 ) -> Result<StepOutput, String> {
     let runtime = automation_runtime_settings(app_handle);
     tracing::debug!(
@@ -54,6 +56,7 @@ pub async fn execute_action(
                 target,
                 target_type,
                 runtime.confirm_process_actions_by_default,
+                approved_apps,
             )
             .await
         }
@@ -269,6 +272,7 @@ async fn execute_open(
     target: &str,
     target_type: &TargetType,
     confirm_app_launches: bool,
+    approved_apps: Option<&AppRevisions>,
 ) -> Result<StepOutput, String> {
     let start = Instant::now();
     tracing::debug!(
@@ -292,7 +296,18 @@ async fn execute_open(
                 );
                 return Err("App launch cancelled by user".to_string());
             }
-            if target.starts_with("desktop:") {
+            if let Some(apps) = approved_apps {
+                let revision = apps
+                    .get(target)
+                    .ok_or("App is not part of this approval")?
+                    .clone();
+                let id = target.to_owned();
+                tokio::task::spawn_blocking(move || {
+                    crate::desktop::DesktopFileManager::launch_approved(&id, &revision)
+                })
+                .await
+                .map_err(|e| e.to_string())??;
+            } else if target.starts_with("desktop:") {
                 crate::launch_app(target.into(), None).await?;
             } else {
                 // Existing workflows may name a literal executable without a desktop entry.
