@@ -114,6 +114,27 @@ describe('AutomationsView.svelte', () => {
 		];
 	});
 
+	it.each([
+		['schedule-interval', { interval: { seconds: 125 } }],
+		['schedule-daily', { daily: { time: '11:37' } }],
+		['schedule-weekly', { weekly: { dayOfWeek: 4, time: '15:24' } }]
+	] as const)(
+		'preserves the native %s trigger when reopening and saving',
+		async (kind, schedule) => {
+			const trigger = { schedule: { schedule } };
+			const saved = { ...(await store.get('auto-1')), trigger };
+			(store.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(saved);
+			store.update.mockResolvedValueOnce(saved);
+			render(AutomationsView, { onBack: vi.fn() });
+			await screen.findByDisplayValue('Morning Setup');
+			expect(screen.getByRole('option', { name: 'Manual' }).closest('select')).toHaveValue(kind);
+			await user.click(screen.getByRole('button', { name: 'Save' }));
+			await waitFor(() =>
+				expect(store.update).toHaveBeenCalledWith('auto-1', expect.objectContaining({ trigger }))
+			);
+		}
+	);
+
 	it('surfaces a startup shortcut conflict and retries without toggling or saving the workflow', async () => {
 		Object.assign(store.automations[0], {
 			triggerType: 'hotkey',

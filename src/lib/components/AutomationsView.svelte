@@ -317,7 +317,10 @@
 			return;
 		}
 		if (typeof value.schedule === 'object' && value.schedule) {
-			const schedule = value.schedule as Record<string, unknown>;
+			// Rust serializes TriggerConfig::Schedule with its own schedule field.
+			// Also accept the older flat editor shape when opening a draft.
+			const outer = value.schedule as Record<string, unknown>;
+			const schedule = (outer.schedule ?? outer) as Record<string, unknown>;
 			if (typeof schedule.interval === 'object' && schedule.interval) {
 				triggerKind = 'schedule-interval';
 				scheduleIntervalSeconds = Number(
@@ -345,6 +348,15 @@
 		}
 	}
 
+	function scheduleTrigger(
+		schedule:
+			| { interval: { seconds: number } }
+			| { daily: { time: string } }
+			| { weekly: { dayOfWeek: number; time: string } }
+	) {
+		return { schedule: { schedule } };
+	}
+
 	function buildTrigger(): unknown {
 		switch (triggerKind) {
 			case 'manual':
@@ -364,30 +376,18 @@
 					}
 				};
 			case 'schedule-interval':
-				return {
-					schedule: {
-						interval: {
-							seconds: Math.max(1, Number(scheduleIntervalSeconds) || 1)
-						}
-					}
-				};
+				return scheduleTrigger({
+					interval: { seconds: Math.max(1, Number(scheduleIntervalSeconds) || 1) }
+				});
 			case 'schedule-daily':
-				return {
-					schedule: {
-						daily: {
-							time: scheduleDailyTime.trim() || '09:00'
-						}
-					}
-				};
+				return scheduleTrigger({ daily: { time: scheduleDailyTime.trim() || '09:00' } });
 			case 'schedule-weekly':
-				return {
-					schedule: {
-						weekly: {
-							dayOfWeek: Math.min(6, Math.max(0, Number(scheduleWeeklyDay) || 0)),
-							time: scheduleWeeklyTime.trim() || '09:00'
-						}
+				return scheduleTrigger({
+					weekly: {
+						dayOfWeek: Math.min(6, Math.max(0, Number(scheduleWeeklyDay) || 0)),
+						time: scheduleWeeklyTime.trim() || '09:00'
 					}
-				};
+				});
 		}
 	}
 
