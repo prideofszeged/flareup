@@ -7,7 +7,7 @@ use tracing::{error, info};
 
 /// Application-wide settings structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     // Appearance
     pub theme: String, // "light", "dark", "tokyo-night", "system"
@@ -38,6 +38,17 @@ pub struct AppSettings {
     // System Integration
     pub auto_start_on_login: bool,
     pub clipboard_history_retention_days: i32,
+
+    // Automation
+    pub automation_engine_enabled: bool,
+    pub automation_default_shell_timeout_ms: i32,
+    pub automation_max_shell_timeout_ms: i32,
+    pub automation_confirm_shell_by_default: bool,
+    pub automation_confirm_process_by_default: bool,
+    pub automation_run_log_retention_days: i32,
+    pub automation_enable_schedule_triggers: bool,
+    pub automation_enable_typed_triggers: bool,
+    pub automation_enable_local_webhooks: bool,
 }
 
 impl Default for AppSettings {
@@ -72,6 +83,17 @@ impl Default for AppSettings {
             // System Integration
             auto_start_on_login: false,
             clipboard_history_retention_days: 30,
+
+            // Automation
+            automation_engine_enabled: true,
+            automation_default_shell_timeout_ms: 30_000,
+            automation_max_shell_timeout_ms: 600_000,
+            automation_confirm_shell_by_default: true,
+            automation_confirm_process_by_default: true,
+            automation_run_log_retention_days: 30,
+            automation_enable_schedule_triggers: true,
+            automation_enable_typed_triggers: true,
+            automation_enable_local_webhooks: false,
         }
     }
 }

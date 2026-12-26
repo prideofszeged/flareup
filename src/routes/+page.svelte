@@ -34,6 +34,15 @@
 	import JumpMode from '$lib/components/JumpMode.svelte';
 	import ProcessManager from '$lib/components/ProcessManager.svelte';
 	import QuickKill from '$lib/components/QuickKill.svelte';
+	import AutomationsView from '$lib/components/AutomationsView.svelte';
+	import type { AutomationSummary } from '$lib/automations.svelte';
+	import { settingsStore } from '$lib/settings.svelte';
+
+	type AutomationPlugin = PluginInfo & {
+		triggerType?: string;
+		triggerSummary?: string;
+		triggerAlias?: string;
+	};
 
 	const storePlugin: PluginInfo = {
 		title: 'Store',
@@ -170,6 +179,20 @@
 		commandName: 'downloads',
 		pluginPath: 'builtin:downloads',
 		icon: fileSearchCommandIcon, // reusing file search icon for now
+		preferences: [],
+		mode: 'view',
+		owner: 'flare'
+	};
+
+	const automationsPlugin: PluginInfo = {
+		title: 'Automations',
+		description: 'Create, run, and manage desktop automations',
+		pluginTitle: 'Flare',
+		pluginName: 'automations',
+		pluginSlug: 'automations',
+		commandName: 'automations',
+		pluginPath: 'builtin:automations',
+		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'view',
 		owner: 'flare'
@@ -513,9 +536,11 @@
 		owner: 'flare'
 	};
 
+	let automationPlugins = $state<AutomationPlugin[]>([]);
 	const { pluginList, currentPreferences } = $derived(uiStore);
 	const allPlugins = $derived([
 		...pluginList,
+		...automationPlugins,
 		storePlugin,
 		clipboardHistoryPlugin,
 		searchSnippetsPlugin,
@@ -526,6 +551,7 @@
 		jumpModePlugin,
 		aiChatPlugin,
 		downloadsPlugin,
+		automationsPlugin,
 		openLatestDownloadPlugin,
 		copyLatestDownloadPlugin,
 		settingsPlugin,
@@ -563,7 +589,9 @@
 		snippetsForImport,
 		commandToConfirm,
 		quickAiPrompt,
-		quickAiSelection
+		quickAiSelection,
+		selectedAutomationId,
+		selectedAutomationRunId
 	} = $derived(viewManager);
 
 	let showLogViewer = $state(false);
@@ -595,6 +623,43 @@
 		};
 	});
 
+	async function refreshAutomationPlugins() {
+		try {
+			const automations = await invoke<AutomationSummary[]>('automation_list');
+			automationPlugins = (automations ?? [])
+				.filter(
+					(automation) =>
+						automation.triggerType !== 'typed' ||
+						settingsStore.settings.automationEnableTypedTriggers
+				)
+				.map((automation) => ({
+					title: automation.name,
+					description: automation.description ?? 'Run automation',
+					pluginTitle: 'Automations',
+					pluginName: 'automation',
+					pluginSlug: 'automation',
+					commandName: automation.name,
+					pluginPath: `automation:run:${automation.id}`,
+					icon: automation.icon ?? '',
+					enabled: automation.enabled,
+					triggerType: automation.triggerType,
+					triggerSummary: automation.triggerSummary,
+					triggerAlias:
+						settingsStore.settings.automationEnableTypedTriggers &&
+						automation.triggerType === 'typed' &&
+						automation.triggerSummary.toLowerCase().startsWith('alias:')
+							? automation.triggerSummary.slice('Alias:'.length).trim()
+							: undefined,
+					preferences: [],
+					mode: 'no-view',
+					owner: 'flare'
+				}));
+		} catch (e) {
+			console.error('Failed to load automations:', e);
+			automationPlugins = [];
+		}
+	}
+
 	function initNormalMode() {
 		sidecarService.setOnGoBackToPluginList(viewManager.showCommandPalette);
 		sidecarService.start();
@@ -606,6 +671,8 @@
 			.catch((e) => {
 				console.error('Failed to discover plugins:', e);
 			});
+
+		void refreshAutomationPlugins();
 
 		listen<string>('deep-link', (event) => {
 			viewManager.handleDeepLink(event.payload, allPlugins);
@@ -625,8 +692,17 @@
 		});
 	}
 
+	function onAutomationsChanged() {
+		void refreshAutomationPlugins();
+	}
+
 	$effect(() => {
 		viewManager.oauthState = sidecarService.oauthState;
+	});
+
+	$effect(() => {
+		void settingsStore.settings.automationEnableTypedTriggers;
+		void refreshAutomationPlugins();
 	});
 
 	$effect(() => {
@@ -755,6 +831,22 @@
 	<AiChatView onBack={viewManager.showCommandPalette} />
 {:else if currentView === 'downloads'}
 	<DownloadsView onBack={viewManager.showCommandPalette} />
+{:else if currentView === 'automations'}
+	<AutomationsView onBack={viewManager.showCommandPalette} onChanged={onAutomationsChanged} />
+{:else if currentView === 'automation-detail'}
+	<AutomationsView
+		onBack={viewManager.showCommandPalette}
+		onChanged={onAutomationsChanged}
+		initialAutomationId={selectedAutomationId}
+		initialRunId={null}
+	/>
+{:else if currentView === 'automation-run-detail'}
+	<AutomationsView
+		onBack={viewManager.showCommandPalette}
+		onChanged={onAutomationsChanged}
+		initialAutomationId={selectedAutomationId}
+		initialRunId={selectedAutomationRunId}
+	/>
 {:else if currentView === 'process-manager'}
 	<ProcessManager />
 {:else if currentView === 'quick-kill'}

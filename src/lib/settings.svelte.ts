@@ -30,6 +30,17 @@ export interface AppSettings {
 	// System Integration
 	autoStartOnLogin: boolean;
 	clipboardHistoryRetentionDays: number;
+
+	// Automation
+	automationEngineEnabled: boolean;
+	automationDefaultShellTimeoutMs: number;
+	automationMaxShellTimeoutMs: number;
+	automationConfirmShellByDefault: boolean;
+	automationConfirmProcessByDefault: boolean;
+	automationRunLogRetentionDays: number;
+	automationEnableScheduleTriggers: boolean;
+	automationEnableTypedTriggers: boolean;
+	automationEnableLocalWebhooks: boolean;
 }
 
 class SettingsStore {
@@ -62,7 +73,18 @@ class SettingsStore {
 
 		// System Integration
 		autoStartOnLogin: false,
-		clipboardHistoryRetentionDays: 30
+		clipboardHistoryRetentionDays: 30,
+
+		// Automation
+		automationEngineEnabled: true,
+		automationDefaultShellTimeoutMs: 30000,
+		automationMaxShellTimeoutMs: 600000,
+		automationConfirmShellByDefault: true,
+		automationConfirmProcessByDefault: true,
+		automationRunLogRetentionDays: 30,
+		automationEnableScheduleTriggers: true,
+		automationEnableTypedTriggers: true,
+		automationEnableLocalWebhooks: false
 	});
 
 	private loaded = $state(false);

@@ -125,7 +125,11 @@
 			date.getFullYear() === today.getFullYear() &&
 			date.getMonth() === today.getMonth() &&
 			date.getDate() === today.getDate();
-		const timePart = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+		const timePart = date.toLocaleTimeString([], {
+			hour: '2-digit',
+			minute: '2-digit',
+			second: '2-digit'
+		});
 		return isToday
 			? `Today at ${timePart}`
 			: date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ` at ${timePart}`;

@@ -9,6 +9,7 @@ This workflow leverages the Flareup MCP server to enable AI-assisted feature dev
 ## 🎯 Core Concept
 
 Every new feature should:
+
 1. **Expose state** via the debug API
 2. **Add MCP tools** for AI interaction
 3. **Use MCP for testing** during development
@@ -19,11 +20,13 @@ Every new feature should:
 ### Step 1: Plan with MCP Awareness
 
 Before implementing, ask:
+
 - [ ] What state needs to be observable?
 - [ ] What actions should AI assistants be able to perform?
 - [ ] What debug endpoints would help validate this?
 
 **Tools to use:**
+
 ```bash
 # Check current state
 ./test-mcp-server.sh
@@ -35,11 +38,13 @@ cat packages/mcp-server/src/index.ts | grep "name:"
 ### Step 2: Implement the Feature
 
 **Backend (Rust):**
+
 1. Implement the feature in `src-tauri/src/`
 2. Add debug API endpoint in `src-tauri/src/debug_api.rs`
 3. Add appropriate error handling and logging
 
 **Frontend (Svelte):**
+
 1. Implement UI components
 2. Connect to Tauri commands
 3. Ensure state is accessible
@@ -69,6 +74,7 @@ router.get("/my-feature", |req, state| {
 Update `packages/mcp-server/src/index.ts`:
 
 **1. Add tool definition:**
+
 ```typescript
 {
     name: 'flareup_get_my_feature',
@@ -84,6 +90,7 @@ Update `packages/mcp-server/src/index.ts`:
 ```
 
 **2. Add client method** in `packages/mcp-server/src/client.ts`:
+
 ```typescript
 async getMyFeature(): Promise<ApiResponse<MyFeatureData>> {
     return this.fetch<MyFeatureData>('/my-feature');
@@ -91,6 +98,7 @@ async getMyFeature(): Promise<ApiResponse<MyFeatureData>> {
 ```
 
 **3. Add tool handler:**
+
 ```typescript
 case 'flareup_get_my_feature': {
     const result = await flareupClient.getMyFeature();
@@ -104,12 +112,14 @@ case 'flareup_get_my_feature': {
 ### Step 5: Test with MCP
 
 // turbo
+
 ```bash
 # Run health check to verify new endpoint
 ./test-mcp-server.sh
 ```
 
 **Use Claude to test your feature:**
+
 1. Ask Claude to call `flareup_get_my_feature`
 2. Verify the data structure
 3. Test edge cases
@@ -118,6 +128,7 @@ case 'flareup_get_my_feature': {
 ### Step 6: Add to Test Script
 
 Update `test-mcp-server.sh`:
+
 ```bash
 echo "Testing My Feature"
 echo "-----------------"
@@ -127,6 +138,7 @@ test_endpoint "My Feature" "/my-feature" "New feature data"
 ### Step 7: Document and Validate
 
 Create feature documentation that includes:
+
 - MCP tool name and usage
 - Example requests/responses
 - Integration points
@@ -152,24 +164,24 @@ graph LR
 
 ```typescript
 // Ask Claude:
-"Use flareup_get_logs to show me recent errors"
-"Use flareup_get_settings to check current config"
-"Use flareup_list_plugins to see what's loaded"
+'Use flareup_get_logs to show me recent errors';
+'Use flareup_get_settings to check current config';
+"Use flareup_list_plugins to see what's loaded";
 ```
 
 ### Validate Feature Integration
 
 ```typescript
 // After implementing a new plugin feature:
-"Use flareup_list_plugins and verify XYZ appears"
-"Use flareup_get_logs to check for any warnings"
+'Use flareup_list_plugins and verify XYZ appears';
+'Use flareup_get_logs to check for any warnings';
 ```
 
 ### Debug Live Issues
 
 ```typescript
-"Set log level to debug and show me logs related to 'my_feature'"
-"Check frecency data to see if users are engaging with new feature"
+"Set log level to debug and show me logs related to 'my_feature'";
+'Check frecency data to see if users are engaging with new feature';
 ```
 
 ## 📊 Pre-Commit Checklist
@@ -207,16 +219,16 @@ Before committing a new feature:
 
 ```typescript
 // Track performance metrics:
-"Check flareup_health uptime and compare response times"
-"Use flareup_get_logs to find slow operations"
+'Check flareup_health uptime and compare response times';
+'Use flareup_get_logs to find slow operations';
 ```
 
 ### 4. Feature Usage Analytics
 
 ```typescript
 // Understand how features are used:
-"Use flareup_get_frecency to see most-used commands"
-"Check flareup_get_aliases for user customization patterns"
+'Use flareup_get_frecency to see most-used commands';
+'Check flareup_get_aliases for user customization patterns';
 ```
 
 ## 🎯 Example: Adding a New Feature
@@ -235,11 +247,13 @@ Before committing a new feature:
 ### Weekly Health Check
 
 // turbo
+
 ```bash
 ./test-mcp-server.sh
 ```
 
 Review output for:
+
 - New endpoints that need MCP tools
 - Performance degradation
 - Error patterns in logs
@@ -255,6 +269,7 @@ Review output for:
 ## 💡 Meta Insights
 
 The MCP server creates a **feedback loop** where:
+
 - AI helps build Flareup
 - Flareup exposes its state to AI
 - AI validates Flareup's behavior

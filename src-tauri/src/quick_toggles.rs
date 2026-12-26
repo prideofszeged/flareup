@@ -2,6 +2,22 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+fn checked_output(
+    output: std::process::Output,
+    action: &str,
+) -> Result<std::process::Output, String> {
+    if output.status.success() {
+        return Ok(output);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(format!(
+        "{} failed ({}): {}",
+        action,
+        output.status,
+        stderr.trim()
+    ))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct ToggleState {
@@ -13,25 +29,29 @@ pub async fn toggle_wifi(enable: bool) -> Result<(), String> {
     // Use nmcli command as a simpler alternative to D-Bus for now
     let status = if enable { "on" } else { "off" };
 
-    std::process::Command::new("nmcli")
+    let output = tokio::process::Command::new("nmcli")
         .args(&["radio", "wifi", status])
         .output()
+        .await
         .map_err(|e| {
             format!(
                 "Failed to toggle WiFi (is NetworkManager installed?): {}",
                 e
             )
         })?;
+    checked_output(output, "Toggle WiFi")?;
 
     Ok(())
 }
 
 /// Get WiFi state via NetworkManager
 pub async fn get_wifi_state() -> Result<bool, String> {
-    let output = std::process::Command::new("nmcli")
+    let output = tokio::process::Command::new("nmcli")
         .args(&["radio", "wifi"])
         .output()
+        .await
         .map_err(|e| format!("Failed to get WiFi state: {}", e))?;
+    let output = checked_output(output, "Read WiFi state")?;
 
     let state = String::from_utf8_lossy(&output.stdout);
     Ok(state.trim() == "enabled")
@@ -41,20 +61,24 @@ pub async fn get_wifi_state() -> Result<bool, String> {
 pub async fn toggle_bluetooth(enable: bool) -> Result<(), String> {
     let action = if enable { "unblock" } else { "block" };
 
-    std::process::Command::new("rfkill")
+    let output = tokio::process::Command::new("rfkill")
         .args(&[action, "bluetooth"])
         .output()
+        .await
         .map_err(|e| format!("Failed to toggle Bluetooth (is rfkill installed?): {}", e))?;
+    checked_output(output, "Toggle Bluetooth")?;
 
     Ok(())
 }
 
 /// Get Bluetooth state via rfkill
 pub async fn get_bluetooth_state() -> Result<bool, String> {
-    let output = std::process::Command::new("rfkill")
+    let output = tokio::process::Command::new("rfkill")
         .args(&["list", "bluetooth"])
         .output()
+        .await
         .map_err(|e| format!("Failed to get Bluetooth state: {}", e))?;
+    let output = checked_output(output, "Read Bluetooth state")?;
 
     let state = String::from_utf8_lossy(&output.stdout);
     // If output contains "Soft blocked: no" and "Hard blocked: no", Bluetooth is enabled
@@ -81,11 +105,11 @@ pub async fn toggle_dark_mode(enable: bool) -> Result<(), String> {
     let de = detect_desktop_environment().ok_or("Could not detect desktop environment")?;
 
     if de.contains("gnome") || de.contains("ubuntu") {
-        toggle_gnome_dark_mode(enable)
+        toggle_gnome_dark_mode(enable).await
     } else if de.contains("kde") || de.contains("plasma") {
-        toggle_kde_dark_mode(enable)
+        toggle_kde_dark_mode(enable).await
     } else if de.contains("xfce") {
-        toggle_xfce_dark_mode(enable)
+        toggle_xfce_dark_mode(enable).await
     } else {
         Err(format!(
             "Dark mode toggle not supported for desktop environment: {}",
@@ -99,11 +123,11 @@ pub async fn get_dark_mode_state() -> Result<bool, String> {
     let de = detect_desktop_environment().ok_or("Could not detect desktop environment")?;
 
     if de.contains("gnome") || de.contains("ubuntu") {
-        get_gnome_dark_mode_state()
+        get_gnome_dark_mode_state().await
     } else if de.contains("kde") || de.contains("plasma") {
-        get_kde_dark_mode_state()
+        get_kde_dark_mode_state().await
     } else if de.contains("xfce") {
-        get_xfce_dark_mode_state()
+        get_xfce_dark_mode_state().await
     } else {
         Err(format!(
             "Dark mode state not supported for desktop environment: {}",
@@ -112,10 +136,10 @@ pub async fn get_dark_mode_state() -> Result<bool, String> {
     }
 }
 
-fn toggle_gnome_dark_mode(enable: bool) -> Result<(), String> {
+async fn toggle_gnome_dark_mode(enable: bool) -> Result<(), String> {
     let color_scheme = if enable { "prefer-dark" } else { "default" };
 
-    std::process::Command::new("gsettings")
+    let output = tokio::process::Command::new("gsettings")
         .args(&[
             "set",
             "org.gnome.desktop.interface",
@@ -123,22 +147,26 @@ fn toggle_gnome_dark_mode(enable: bool) -> Result<(), String> {
             color_scheme,
         ])
         .output()
+        .await
         .map_err(|e| format!("Failed to toggle GNOME dark mode: {}", e))?;
+    checked_output(output, "Toggle GNOME dark mode")?;
 
     Ok(())
 }
 
-fn get_gnome_dark_mode_state() -> Result<bool, String> {
-    let output = std::process::Command::new("gsettings")
+async fn get_gnome_dark_mode_state() -> Result<bool, String> {
+    let output = tokio::process::Command::new("gsettings")
         .args(&["get", "org.gnome.desktop.interface", "color-scheme"])
         .output()
+        .await
         .map_err(|e| format!("Failed to get GNOME color scheme: {}", e))?;
+    let output = checked_output(output, "Read GNOME dark mode")?;
 
     let scheme = String::from_utf8_lossy(&output.stdout);
     Ok(scheme.contains("dark"))
 }
 
-fn toggle_kde_dark_mode(enable: bool) -> Result<(), String> {
+async fn toggle_kde_dark_mode(enable: bool) -> Result<(), String> {
     // KDE Plasma uses lookandfeeltool
     let theme = if enable {
         "org.kde.breezedark.desktop"
@@ -146,16 +174,18 @@ fn toggle_kde_dark_mode(enable: bool) -> Result<(), String> {
         "org.kde.breeze.desktop"
     };
 
-    std::process::Command::new("lookandfeeltool")
+    let output = tokio::process::Command::new("lookandfeeltool")
         .args(&["-a", theme])
         .output()
+        .await
         .map_err(|e| format!("Failed to toggle KDE dark mode: {}", e))?;
+    checked_output(output, "Toggle KDE dark mode")?;
 
     Ok(())
 }
 
-fn get_kde_dark_mode_state() -> Result<bool, String> {
-    let output = std::process::Command::new("kreadconfig5")
+async fn get_kde_dark_mode_state() -> Result<bool, String> {
+    let output = tokio::process::Command::new("kreadconfig5")
         .args(&[
             "--file",
             "kdeglobals",
@@ -165,28 +195,34 @@ fn get_kde_dark_mode_state() -> Result<bool, String> {
             "ColorScheme",
         ])
         .output()
+        .await
         .map_err(|e| format!("Failed to get KDE color scheme: {}", e))?;
+    let output = checked_output(output, "Read KDE dark mode")?;
 
     let scheme = String::from_utf8_lossy(&output.stdout);
     Ok(scheme.to_lowercase().contains("dark"))
 }
 
-fn toggle_xfce_dark_mode(enable: bool) -> Result<(), String> {
+async fn toggle_xfce_dark_mode(enable: bool) -> Result<(), String> {
     let theme = if enable { "Adwaita-dark" } else { "Adwaita" };
 
-    std::process::Command::new("xfconf-query")
+    let output = tokio::process::Command::new("xfconf-query")
         .args(&["-c", "xsettings", "-p", "/Net/ThemeName", "-s", theme])
         .output()
+        .await
         .map_err(|e| format!("Failed to toggle XFCE dark mode: {}", e))?;
+    checked_output(output, "Toggle XFCE dark mode")?;
 
     Ok(())
 }
 
-fn get_xfce_dark_mode_state() -> Result<bool, String> {
-    let output = std::process::Command::new("xfconf-query")
+async fn get_xfce_dark_mode_state() -> Result<bool, String> {
+    let output = tokio::process::Command::new("xfconf-query")
         .args(&["-c", "xsettings", "-p", "/Net/ThemeName"])
         .output()
+        .await
         .map_err(|e| format!("Failed to get XFCE theme: {}", e))?;
+    let output = checked_output(output, "Read XFCE dark mode")?;
 
     let theme = String::from_utf8_lossy(&output.stdout);
     Ok(theme.to_lowercase().contains("dark"))
@@ -270,6 +306,18 @@ pub fn get_brightness() -> Result<u32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn failed_toggle_reports_stderr() {
+        let output = std::process::Output {
+            status: std::process::ExitStatus::from_raw(256),
+            stdout: vec![],
+            stderr: b"device blocked".to_vec(),
+        };
+        let error = checked_output(output, "Toggle WiFi").unwrap_err();
+        assert!(error.contains("device blocked"));
+    }
 
     #[test]
     fn test_detect_desktop_environment() {

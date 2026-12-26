@@ -1,0 +1,49 @@
+{
+	"schemaVersion": 1,
+	"automations": [
+		{
+			"id": "automation-smoke-test-template",
+			"name": "Automation Smoke Test",
+			"description": "Manual sanity check for shell, clipboard, and HUD",
+			"icon": null,
+			"enabled": true,
+			"trusted": true,
+			"trigger": "manual",
+			"actions": [
+				{
+					"id": "step-1",
+					"actionType": {
+						"shell": {
+							"command": "echo \"Flare test $(date +%F_%T)\"",
+							"cwd": null,
+							"timeoutMs": 5000,
+							"confirmBeforeRun": false
+						}
+					}
+				},
+				{
+					"id": "step-2",
+					"actionType": {
+						"clipboardSet": {
+							"text": "Last run: {step.step-1.stdout}"
+						}
+					}
+				},
+				{
+					"id": "step-3",
+					"actionType": {
+						"hud": {
+							"title": "Automation OK: {time}"
+						}
+					}
+				}
+			],
+			"variables": [],
+			"failurePolicy": "stop",
+			"createdAt": "2026-05-17T00:00:00Z",
+			"updatedAt": "2026-05-17T00:00:00Z",
+			"lastRunAt": null,
+			"lastRunStatus": null
+		}
+	]
+}

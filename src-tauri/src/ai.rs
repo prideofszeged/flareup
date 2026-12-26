@@ -825,7 +825,8 @@ pub async fn ai_ask_stream(
 
     // If a specific model ID was provided (not just "default"), use it directly
     // Otherwise, look up from model associations or fall back to default
-    let model_id = if model_key != "default" && (model_key.contains('/') || model_key.contains(':')) {
+    let model_id = if model_key != "default" && (model_key.contains('/') || model_key.contains(':'))
+    {
         // Looks like a specific model ID (e.g., "openai/gpt-4o" or "llama3:latest")
         model_key.clone()
     } else {

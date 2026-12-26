@@ -211,7 +211,9 @@ pub async fn browser_extension_request(
     use std::time::Duration;
 
     let tx = {
-        let lock = state.connection.lock()
+        let lock = state
+            .connection
+            .lock()
             .map_err(|e| format!("connection mutex poisoned: {e}"))?;
         lock.clone()
     };
@@ -247,11 +249,19 @@ pub async fn browser_extension_request(
         match tokio::time::timeout(Duration::from_secs(5), response_rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => {
-                state.pending_requests.lock().ok().map(|mut m| m.remove(&request_id));
+                state
+                    .pending_requests
+                    .lock()
+                    .ok()
+                    .map(|mut m| m.remove(&request_id));
                 Err("Request cancelled".into())
             }
             Err(_) => {
-                state.pending_requests.lock().ok().map(|mut m| m.remove(&request_id));
+                state
+                    .pending_requests
+                    .lock()
+                    .ok()
+                    .map(|mut m| m.remove(&request_id));
                 Err("Request timed out".into())
             }
         }

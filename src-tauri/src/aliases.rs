@@ -81,7 +81,9 @@ pub fn set_alias(
     alias: String,
     command_id: String,
 ) -> Result<(), String> {
-    manager.set_alias(alias, command_id).map_err(|e| e.to_string())
+    manager
+        .set_alias(alias, command_id)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

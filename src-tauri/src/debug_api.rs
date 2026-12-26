@@ -197,6 +197,10 @@ impl tracing::field::Visit for FieldVisitor {
 
 use crate::aliases::AliasManager;
 use crate::app::App;
+use crate::automation::manager::AutomationManager;
+use crate::automation::models::{
+    Automation, AutomationRun, AutomationRunSummary, AutomationSummary,
+};
 use crate::cache::AppCache;
 use crate::extensions;
 use crate::frecency::FrecencyManager;
@@ -437,6 +441,60 @@ async fn get_jump_mode() -> Json<ApiResponse<JumpModeData>> {
     })
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct AutomationRunsQuery {
+    automation_id: Option<String>,
+    limit: Option<u32>,
+}
+
+/// GET /automations - List all automations
+async fn list_automations(
+    State(state): State<Arc<DebugApiState>>,
+) -> Json<ApiResponse<Vec<AutomationSummary>>> {
+    let manager = state.app_handle.state::<AutomationManager>();
+    match manager.list_automations() {
+        Ok(items) => ApiResponse::ok(items),
+        Err(e) => ApiResponse::err(e),
+    }
+}
+
+/// GET /automations/:id - Get one automation
+async fn get_automation(
+    State(state): State<Arc<DebugApiState>>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Json<ApiResponse<Automation>> {
+    let manager = state.app_handle.state::<AutomationManager>();
+    match manager.get_automation(&id) {
+        Ok(item) => ApiResponse::ok(item),
+        Err(e) => ApiResponse::err(e),
+    }
+}
+
+/// GET /automation-runs - List automation runs
+async fn list_automation_runs(
+    State(state): State<Arc<DebugApiState>>,
+    Query(query): Query<AutomationRunsQuery>,
+) -> Json<ApiResponse<Vec<AutomationRunSummary>>> {
+    let manager = state.app_handle.state::<AutomationManager>();
+    match manager.get_runs(query.automation_id.as_deref(), query.limit.unwrap_or(50)) {
+        Ok(runs) => ApiResponse::ok(runs),
+        Err(e) => ApiResponse::err(e),
+    }
+}
+
+/// GET /automation-runs/:run_id - Get automation run details
+async fn get_automation_run(
+    State(state): State<Arc<DebugApiState>>,
+    axum::extract::Path(run_id): axum::extract::Path<String>,
+) -> Json<ApiResponse<AutomationRun>> {
+    let manager = state.app_handle.state::<AutomationManager>();
+    match manager.get_run(&run_id) {
+        Ok(run) => ApiResponse::ok(run),
+        Err(e) => ApiResponse::err(e),
+    }
+}
+
 /// Request body for executing arbitrary commands
 #[derive(Deserialize)]
 struct CommandRequest {
@@ -529,6 +587,10 @@ async fn index() -> Json<Value> {
             "POST /logs/config": "Set log capture level ({\"level\": \"info\"})",
             "GET /ai/settings": "Get AI settings",
             "GET /jump-mode": "Get jump mode configuration and status",
+            "GET /automations": "List automations",
+            "GET /automations/:id": "Get automation detail",
+            "GET /automation-runs?automation_id=&limit=": "List automation runs",
+            "GET /automation-runs/:run_id": "Get automation run detail",
             "POST /command/:name": "Execute a whitelisted command"
         }
     }))
@@ -556,6 +618,10 @@ pub fn create_router(app_handle: AppHandle) -> Router {
         .route("/settings", get(get_settings))
         .route("/ai/settings", get(get_ai_settings))
         .route("/jump-mode", get(get_jump_mode))
+        .route("/automations", get(list_automations))
+        .route("/automations/{id}", get(get_automation))
+        .route("/automation-runs", get(list_automation_runs))
+        .route("/automation-runs/{run_id}", get(get_automation_run))
         .route("/logs", get(get_logs).delete(clear_logs))
         .route("/logs/config", get(get_log_config).post(set_log_config))
         .route("/command/{name}", post(execute_command))

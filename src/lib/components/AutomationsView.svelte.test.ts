@@ -1,0 +1,237 @@
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
+import userEvent from '@testing-library/user-event';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import AutomationsView from './AutomationsView.svelte';
+
+const mockWriteText = vi.fn(async (text?: string) => text);
+vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
+	writeText: ((text: string) => mockWriteText(text)) as unknown as () => Promise<void>
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+	listen: vi.fn(async () => () => {})
+}));
+
+const store = vi.hoisted(() => ({
+	automations: [
+		{
+			id: 'auto-1',
+			name: 'Morning Setup',
+			description: 'Open daily tools',
+			icon: null,
+			enabled: true,
+			trusted: true,
+			triggerType: 'typed',
+			triggerSummary: 'Alias: morning',
+			actionCount: 2,
+			lastRunAt: null,
+			lastRunStatus: null
+		}
+	],
+	isLoading: false,
+	error: null,
+	fetchAutomations: vi.fn(async function () {
+		return;
+	}),
+	get: vi.fn(async (id: string) => ({
+		id,
+		name: 'Morning Setup',
+		description: 'Open daily tools',
+		icon: null,
+		enabled: true,
+		trusted: true,
+		trigger: { typed: { alias: 'morning' } },
+		actions: [{ id: 'step-1', actionType: { hud: { title: 'done' } } }],
+		variables: [],
+		failurePolicy: 'stop',
+		createdAt: new Date().toISOString(),
+		updatedAt: new Date().toISOString(),
+		lastRunAt: null,
+		lastRunStatus: null
+	})),
+	create: vi.fn(),
+	update: vi.fn(),
+	delete: vi.fn(),
+	duplicate: vi.fn(),
+	setEnabled: vi.fn(),
+	runNow: vi.fn(),
+	cancelRun: vi.fn(),
+	getRuns: vi.fn(async () => []),
+	getRun: vi.fn(),
+	validate: vi.fn(async () => ({ valid: true, errors: [], warnings: [], riskLevel: 'safe' })),
+	export: vi.fn(async () => '{"schemaVersion":1,"automations":[]}'),
+	import: vi.fn(async () => [])
+}));
+
+vi.mock('$lib/automations.svelte', () => ({
+	automationsStore: store,
+	automationToInput: (automation: {
+		name: string;
+		description: string | null;
+		icon: string | null;
+		enabled: boolean;
+		trusted: boolean;
+		trigger: unknown;
+		actions: unknown[];
+		variables: unknown[];
+		failurePolicy: 'stop' | 'continue' | 'ask';
+	}) => ({
+		name: automation.name,
+		description: automation.description,
+		icon: automation.icon,
+		enabled: automation.enabled,
+		trusted: automation.trusted,
+		trigger: automation.trigger,
+		actions: automation.actions,
+		variables: automation.variables,
+		failurePolicy: automation.failurePolicy
+	})
+}));
+
+describe('AutomationsView.svelte', () => {
+	const user = userEvent.setup();
+
+	beforeEach(() => {
+		cleanup();
+		vi.clearAllMocks();
+		store.automations = [
+			{
+				id: 'auto-1',
+				name: 'Morning Setup',
+				description: 'Open daily tools',
+				icon: null,
+				enabled: true,
+				trusted: true,
+				triggerType: 'typed',
+				triggerSummary: 'Alias: morning',
+				actionCount: 2,
+				lastRunAt: null,
+				lastRunStatus: null
+			}
+		];
+	});
+
+	it('renders automation list and editor for selected automation', async () => {
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		expect(await screen.findByText('Morning Setup')).toBeInTheDocument();
+		expect(await screen.findByText('Run History')).toBeInTheDocument();
+		expect(screen.getByPlaceholderText('Search automations...')).toHaveFocus();
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+	});
+
+	it('restores focus to the search input when the window regains focus', async () => {
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		const searchInput =
+			await screen.findByPlaceholderText<HTMLInputElement>('Search automations...');
+		searchInput.blur();
+		expect(searchInput).not.toHaveFocus();
+
+		await fireEvent(window, new Event('focus'));
+
+		await waitFor(() => expect(searchInput).toHaveFocus());
+	});
+
+	it('exports selected automation and copies payload to clipboard', async () => {
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		const exportButton = await screen.findByRole('button', { name: 'Export' });
+		await user.click(exportButton);
+
+		expect(store.export).toHaveBeenCalledWith(['auto-1']);
+		expect(mockWriteText).toHaveBeenCalledWith('{"schemaVersion":1,"automations":[]}');
+		expect(await screen.findByText(/Exported "Morning Setup"/)).toBeInTheDocument();
+	});
+
+	it('shows validation issues when draft validation fails', async () => {
+		(store.validate as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+			valid: false,
+			errors: [{ path: 'actions[0].command', message: 'Shell command is required' }],
+			warnings: [{ path: 'trigger.hotkey', message: 'Hotkey conflicts with existing command' }],
+			riskLevel: 'dangerous'
+		});
+
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.click(screen.getByRole('button', { name: 'Validate' }));
+
+		expect(store.validate).toHaveBeenCalledTimes(1);
+		expect(await screen.findByText('Validation: Invalid')).toBeInTheDocument();
+		expect(
+			screen.getByText(/actions\[0\]\.command: Shell command is required/)
+		).toBeInTheDocument();
+		expect(
+			screen.getByText(/trigger\.hotkey: Hotkey conflicts with existing command/)
+		).toBeInTheDocument();
+	});
+
+	it('imports automation JSON and reports imported count', async () => {
+		(store.import as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+			{
+				id: 'auto-2',
+				name: 'Imported One',
+				description: null,
+				icon: null,
+				enabled: false,
+				trusted: false,
+				triggerType: 'manual',
+				triggerSummary: 'Manual',
+				actionCount: 1,
+				lastRunAt: null,
+				lastRunStatus: null
+			}
+		]);
+
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.click(screen.getByRole('button', { name: 'Import' }));
+		await user.click(
+			screen.getByPlaceholderText('Paste export payload here, then click "Import JSON"')
+		);
+		await user.paste('{"schemaVersion":1,"automations":[]}');
+		await user.click(screen.getByRole('button', { name: 'Import JSON' }));
+
+		expect(store.import).toHaveBeenCalledWith('{"schemaVersion":1,"automations":[]}', false);
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-2'));
+	});
+
+	it('keeps action ids unique after removing and adding actions', async () => {
+		(store.update as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+			id: 'auto-1',
+			name: 'Morning Setup'
+		});
+
+		render(AutomationsView, {
+			onBack: vi.fn()
+		});
+
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.click(screen.getByRole('button', { name: 'Add' }));
+		await user.click(screen.getByRole('button', { name: 'Add' }));
+
+		const removeButtons = screen.getAllByRole('button', { name: 'Remove' });
+		await user.click(removeButtons[1]);
+		await user.click(screen.getByRole('button', { name: 'Add' }));
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(store.update).toHaveBeenCalledTimes(1);
+		const [, payload] = (store.update as ReturnType<typeof vi.fn>).mock.calls[0];
+		const actionIds = payload.actions.map((action: { id: string }) => action.id);
+		expect(new Set(actionIds).size).toBe(actionIds.length);
+	});
+});

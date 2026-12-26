@@ -3,6 +3,10 @@
 
 import PackageDescription
 
+let packageManifestPath = #filePath
+let soulverVendorDirectory = String(packageManifestPath[..<packageManifestPath.lastIndex(of: "/")!])
+    + "/Vendor/SoulverCore-linux"
+
 let package = Package(
     name: "SoulverWrapper",
     products: [
@@ -20,12 +24,12 @@ let package = Package(
             name: "SoulverWrapper",
             dependencies: [],
             swiftSettings: [
-                .unsafeFlags(["-I", "Vendor/SoulverCore-linux/Modules"])
+                .unsafeFlags(["-I", soulverVendorDirectory + "/Modules"])
             ],
             linkerSettings: [
                 .linkedLibrary("SoulverCoreDynamic"),
                 .unsafeFlags([
-                    "-L", "Vendor/SoulverCore-linux",
+                    "-L", soulverVendorDirectory,
                     "-Xlinker", "-rpath", "-Xlinker", "$ORIGIN/../../../Vendor/SoulverCore-linux"
                 ])
             ]

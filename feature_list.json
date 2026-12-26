@@ -1,0 +1,68 @@
+{
+	"project": "Flare",
+	"description": "Raycast-quality launcher for Linux. Tauri (Rust) + SvelteKit frontend + Node.js sidecar.",
+	"verification": "just check && just lint && just test",
+	"features": [
+		{
+			"id": "feat-001",
+			"name": "Quick Toggles",
+			"description": "Quick Toggles report command failures and use async process execution for WiFi, Bluetooth, and desktop theme commands. Native tests passed; desktop smoke test pending.",
+			"dependencies": [],
+			"status": "in-progress",
+			"evidence": "src-tauri/src/quick_toggles.rs; unit test added for nonzero command exit"
+		},
+		{
+			"id": "feat-002",
+			"name": "Testing Infrastructure",
+			"description": "PR CI runs frontend checks and native tests from a fresh checkout. Rust remains pinned to 1.99.0 until the locked clipboard dependency is upgraded.",
+			"dependencies": [],
+			"status": "in-progress",
+			"evidence": "Draft PR #7 commit c465f9e: frontend check/lint/42 tests passed; Rust fmt and 124 tests passed on Ubuntu 24.04 with Swift 6.1.2 and Rust 1.99.0. Local Cargo offline cache lacks aho-corasick v1.1.3."
+		},
+		{
+			"id": "feat-003",
+			"name": "Wayland Window Management",
+			"description": "Window snapping and management for Wayland compositors (GNOME, KDE, Sway). Current window_management.rs is X11-only.",
+			"dependencies": [],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-004",
+			"name": "System Tray / Menu Bar",
+			"description": "Background indicator in system tray for quick access without opening the main window. ROADMAP Phase 3, ~3 days, Medium priority.",
+			"dependencies": [],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-005",
+			"name": "Automation and application launch stabilization",
+			"description": "Handle nonzero exit codes, rollback failed trigger registration, preserve cancellation, handle DST scheduling, render filenames safely, and discover Firefox Snap desktop entries.",
+			"dependencies": ["feat-002"],
+			"status": "in-progress",
+			"evidence": "src-tauri/src/automation/{engine,manager,schedules}.rs; src-tauri/src/desktop.rs; src/lib/components/JumpMode.svelte. Native PR CI passed; installed Firefox and GNOME Wayland smoke verification pending."
+		}
+	],
+	"shipped": [
+		"Command Palette (fuzzy search + frecency): src/lib/components/command-palette/",
+		"Calculator (SoulverCore backend): src-tauri/src/soulver.rs",
+		"Clipboard History (AES-GCM encrypted, search): src-tauri/src/clipboard_history/",
+		"Snippets (placeholders, shorthand expansion): src-tauri/src/snippets/",
+		"AI Chat (OpenRouter + Ollama, streaming, tools): src-tauri/src/ai.rs",
+		"File Search (indexed, watch mode): src-tauri/src/file_search/",
+		"System Monitors (CPU/mem/disk/network/battery): src-tauri/src/system_monitors.rs",
+		"Per-Command Hotkeys (SQLite, conflict detection): src-tauri/src/hotkey_manager.rs",
+		"System Commands (power/volume/trash/eject): src-tauri/src/system_commands.rs",
+		"Window Management X11 (multi-monitor): src-tauri/src/window_management.rs",
+		"Downloads Manager (file watch, history, SQLite): src-tauri/src/downloads/",
+		"Extension Compatibility Checker: src-tauri/src/extensions.rs",
+		"Settings & Theming (9 themes, multi-tab): src/lib/components/SettingsView.svelte",
+		"Automations (event-driven, schedules): src-tauri/src/automation/",
+		"Quicklinks: src-tauri/src/quicklinks.rs",
+		"Jump Mode (fd backend): src-tauri/src/jump_mode.rs",
+		"Process Manager (kill, port lookup): src-tauri/src/process_management.rs",
+		"OAuth (GitHub + system keyring): src-tauri/src/oauth.rs",
+		"Floating Notes: src-tauri/src/floating_notes.rs"
+	]
+}

@@ -39,12 +39,12 @@
 	let showKillPortModal = $state(false);
 	let killPortInput = $state('');
 
-	async function loadProcesses() {
+	async function loadProcesses(query = searchQuery) {
 		isLoading = true;
 		error = null;
 		try {
-			if (searchQuery.trim()) {
-				processes = await invoke<ProcessInfo[]>('process_search', { query: searchQuery });
+			if (query.trim()) {
+				processes = await invoke<ProcessInfo[]>('process_search', { query });
 			} else {
 				processes = await invoke<ProcessInfo[]>('process_list');
 			}
@@ -214,7 +214,7 @@
 		clearTimeout(searchTimeout);
 		searchTimeout = setTimeout(() => {
 			if (activeTab === 'processes') {
-				loadProcesses();
+				loadProcesses(query);
 			}
 		}, 300);
 	});
@@ -296,7 +296,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each sortedProcesses as proc, idx}
+					{#each sortedProcesses as proc, idx (proc.pid)}
 						<tr class:selected={idx === selectedIndex}>
 							<td class="pid">{proc.pid}</td>
 							<td class="name" title={proc.command}>{proc.name}</td>
@@ -339,7 +339,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each ports as portInfo, idx}
+					{#each ports as portInfo, idx (`${portInfo.protocol}:${portInfo.localAddress}:${portInfo.port}:${portInfo.pid ?? ''}`)}
 						<tr class:selected={idx === selectedIndex}>
 							<td class="port">{portInfo.port}</td>
 							<td class="protocol">{portInfo.protocol}</td>
