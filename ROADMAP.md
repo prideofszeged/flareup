@@ -14,7 +14,7 @@ The local automation branch is ahead of GitHub `main`. Its pending work includes
 2. Roll back saved automation state when trigger registration fails. Verify enabling, editing, importing, and disabling with hotkey and schedule triggers.
 3. Discover applications from XDG data paths, Snap, and Flatpak; verify Firefox appears and launches from a desktop session. Show launch errors without hiding the palette. Parse `.desktop` `Exec` quoting and field codes correctly for broader application coverage; the current whitespace split is incomplete.
 4. Remove Jump Mode's raw HTML rendering of filenames. Check quick-toggle process exit status and keep commands off the async runtime's blocking path.
-5. Pass type checking, formatting, ESLint, frontend tests, Rust formatting, and native tests in a fresh checkout. Keep local agent settings out of Git. Resolve the Swift wrapper build in PR CI and review it before merging.
+5. Pass type checking, formatting, ESLint, frontend tests, Rust formatting, and native tests in a fresh checkout. Keep local agent settings out of Git. Pin the Swift toolchain for the bundled binary module; use Rust 1.99 until the locked `wl-clipboard-rs 0.8.1` dependency is replaced or patched for Rust 1.100+. Review the PR before merging.
 
 **Exit criteria:** a fresh checkout passes the checks; an automation that exits 7 records a failed step and run; a failed trigger registration leaves the previous saved configuration usable; Firefox's Snap desktop entry is found; a filename containing HTML is rendered as text. Manual launcher and automation smoke tests pass on the user's desktop.
 
