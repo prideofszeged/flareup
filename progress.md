@@ -15,7 +15,7 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 
 - Local `pnpm check` passed with 0 errors and warnings; `pnpm lint` passed; 42 frontend tests passed; `cargo fmt --all --check` passed.
 - PR frontend CI passed on the first two runs. Native CI first failed because the package's relative `-I` module path resolved from `src-tauri` on GitHub's runner; after correcting that path, CI exposed a Swift version mismatch (runner 6.4.3 vs bundled SoulverCore module 6.1.2).
-- Updated `Package.swift` to derive bundled paths from its manifest location. `swift package dump-package` shows the intended paths. A clean local Swift release build passed from the package directory and with `--package-path` from `src-tauri`. The workflow now installs Swift 6.1.2 and copies its own runtime libraries. This workflow change still needs a fresh CI result.
+- Updated `Package.swift` to derive bundled paths from its manifest location. `swift package dump-package` shows the intended paths. A clean local Swift release build passed from the package directory and with `--package-path` from `src-tauri`. The workflow now installs Swift 6.1.2, copies its own runtime libraries, and pins the native job to Ubuntu 24.04 because `setup-swift@v2` does not support the current Ubuntu 26.04 `ubuntu-latest` runner. This change still needs a fresh CI result.
 - Local Rust tests remain unverified: the writable offline Cargo registry lacks `aho-corasick v1.1.3`. Manual Firefox launch and GNOME Wayland smoke tests have not run.
 
 ## Next gates
