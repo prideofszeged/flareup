@@ -40,9 +40,14 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+      - uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '6.1.2'
       - name: Prepare Soulver wrapper
         run: |
-          cp /usr/share/swift/usr/lib/swift/linux/*.so src-tauri/SoulverWrapper/Vendor/SoulverCore-linux
+          swift --version
+          swift_runtime_dir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
+          cp "$swift_runtime_dir"/*.so src-tauri/SoulverWrapper/Vendor/SoulverCore-linux
           cd src-tauri/SoulverWrapper
           swift build -c release
       - run: cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
