@@ -36,3 +36,8 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 1. Follow [the implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) starting with the Cinnamon X11 upgrade test. Record a separate GNOME Wayland result.
 2. Follow [build measurements](docs/BUILD_PERFORMANCE.md) before changing default CI. The experimental workflow runs on an isolated branch using the exact merged source.
 3. Keep the release number decision open. Both packages report 1.5.0. Agy Neon was unavailable for the earlier review.
+
+## Follow-up — build performance
+
+- The merged revision is installed. The upgraded app cache contains the Firefox Snap executable and the Snap application directory. Opening a real browser window still needs an interactive check.
+- The startup run of `./init.sh` passed all 42 tests. CI now reuses a checksummed, unpatched Swift wrapper with its runtime, keeps the existing Rust job cache, and cancels superseded PR runs. Development Debian builds verify the exact revision after an install and reinstall. The regular release profile is unchanged.

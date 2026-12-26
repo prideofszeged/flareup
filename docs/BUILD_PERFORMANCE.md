@@ -22,7 +22,13 @@ Rust caching is already enabled in the standard CI workflow. A [previous warm PR
 
 With a Rust cache hit in both experiments, the Swift setup and build steps fell from 36 seconds to a one-second restore of about 27 MB in the native job. The full job fell from 129 to 85 seconds. The slower of the two verification jobs then took 100 seconds. Parallel lint took 38s and 51s against a serial baseline of 46s. Keep the current lint path for now. The package job improved from 475s to 201s overall. Most of that difference was the already available Rust cache. Comparing just the two warm package runs gives a 13s improvement, with different runner times and one additional reinstall.
 
-## Proposed changes in priority order
+## Implementation on this branch
+
+[Native setup](../.github/actions/native/action.yml) caches the unmodified Swift wrapper and matching runtime, checks their hashes and verifies dynamic links before Cargo runs. Its cache key includes the action recipe and the wrapper tree. Rust keeps separate caches for the `rust` and `deb` jobs. Serial frontend checks remain unchanged.
+
+[Development packaging](../.github/workflows/deb.yml) runs on relevant pushes to main, PRs changing the packaging workflow or native setup, and manual dispatch once merged. It tests the checked-out commit on Ubuntu amd64 and retains a checksum and installer for 14 days. This workflow does not publish releases. New commits cancel obsolete checks on the same PR.
+
+## Rollout priorities
 
 1. **Keep separate persistent caches for tests and packages.** Preserve the native job ID and existing Rust cache. Give the Debian job a stable ID and profile. Populate both from trusted default-branch builds. Retain lockfile and toolchain invalidation. Log exact hits separately from fallbacks. Do not attach a package build to every PR. Cancel superseded runs on the same PR, while leaving merge and packaging runs alone.
 2. **Reuse the Swift wrapper and runtime.** Both jobs need the same wrapper. Cache its unpatched shared object and matching Linux runtime libraries. Key on OS image, architecture, Swift version, wrapper source, package manifest, vendor inputs and a recipe version. A miss installs Swift and builds the wrapper. On restore check required files and dynamic linkage, then stage copies so the Rust build script can patch them. Rebuild on an invalid cache. Keep release builds isolated from untrusted writes.

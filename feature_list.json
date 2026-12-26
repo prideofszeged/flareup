@@ -89,7 +89,7 @@
 			"description": "Evaluate warm Rust and Swift caches, parallel lint and verified fast Debian builds while preserving all tests.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "See docs/BUILD_PERFORMANCE.md for benchmarks on 2407f69a. Default workflows remain unchanged."
+			"evidence": "Benchmarked 2407f69a. Native checks and development Debian builds share a validated Swift cache. Rust cache keys stay separate. See docs/BUILD_PERFORMANCE.md."
 		}
 	],
 	"shipped": [
