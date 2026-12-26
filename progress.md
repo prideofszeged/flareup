@@ -2,29 +2,25 @@
 
 ## Objective
 
-Preserve the local FlareUp automation work, stabilize the app, verify it, publish a review branch, and prioritize the product roadmap.
+Preserve local FlareUp work, stabilize the launcher and automations, publish a review branch, and reprioritize the roadmap.
 
-## Work completed in writable checkout
+## Published work
 
-- Recreated the local branch and working changes from `/home/steven/Code/flareup` in this workspace. The original checkout is unchanged. Local agent configuration was excluded.
-- Added failure accounting for nonzero automation exit codes, kept output in step records, and protected cancellation from a later success update.
-- Added database rollback for failed trigger transitions, local-time schedule calculation, XDG/Snap/Flatpak app discovery, a safer palette launch path, quick-toggle exit checking, and safe filename rendering in Jump Mode.
-- Added PR verification workflow and refreshed ROADMAP.md; the previous roadmap remains in Git history.
-- Formatted the repository and fixed existing ESLint failures.
+- Recreated the branch and the original checkout's working changes in `work/flareup`. The original `/home/steven/Code/flareup` checkout remains untouched and dirty; local agent settings were excluded.
+- Committed automation failure accounting and trigger rollback, local-time schedules, XDG/Snap/Flatpak discovery, palette launch errors, quick-toggle exit reporting, safe Jump Mode filename rendering, frontend lint fixes, and PR checks.
+- Published the same Git tree to GitHub branch `codex/linux-automation-engine-plan` and opened draft PR #7. GitHub connector commits have different SHAs from the local Git commits, but matching tree SHAs were verified.
+- Reviewed the old parity-based roadmap and updated `ROADMAP.md` with measured release gates, correct `.desktop` `Exec` parsing, automation preview, Linux event templates, starter workflows, and deferred work.
 
 ## Verification
 
-- `pnpm check`: passed, 0 errors and warnings after edits.
-- `pnpm lint`: passed after formatting and ESLint fixes; final check will rerun after docs.
-- `cargo fmt --all --check`: rerun after edits.
-- `pnpm test`: 42 tests passed after a menu interaction test was made stable.
-- `cargo test --locked --offline --lib`: blocked locally; the sandbox cannot write the original Cargo registry, and a writable copy lacks `aho-corasick v1.1.3`. PR CI should run this with network access.
-- Manual Firefox launch and GNOME/Wayland smoke test have not run.
+- Local `pnpm check` passed with 0 errors and warnings; `pnpm lint` passed; 42 frontend tests passed; `cargo fmt --all --check` passed.
+- PR frontend CI passed on commit `6cd7749`. Native CI failed at Swift package compilation because the package's relative `-I` module path resolved from `src-tauri` on GitHub's runner.
+- Updated `Package.swift` to derive the bundled module and library paths from the manifest's absolute location. `swift package dump-package` shows the intended paths. A clean local Swift release build passed both from the package directory and with `--package-path` from `src-tauri`. The updated manifest still needs a fresh CI result.
+- Local Rust tests remain unverified: the writable offline Cargo registry lacks `aho-corasick v1.1.3`. Manual Firefox launch and GNOME Wayland smoke tests have not run.
 
-## Remaining
+## Next gates
 
-1. Finish checks and resolve failures.
-2. Review diff and commit a clean branch in the writable checkout.
-3. Publish a GitHub branch/PR if remote access allows; inspect CI and fix failures.
-4. Verify the installed desktop behavior on the user's machine before claiming Firefox launch is fixed.
-5. Agy Neon review is pending: its local CLI could not start because the sandbox blocks its local socket. Independent source review informed ROADMAP.md.
+1. Publish the Swift manifest and roadmap correction, then inspect native CI and fix any further compile failures.
+2. Smoke-test a fresh installed build on the user's GNOME Wayland session, especially Snap Firefox and automation trigger lifecycle.
+3. Parse `.desktop` `Exec` quoting and field codes, test real entries, and reconcile the intended version (`1.5.0` in source vs `0.1.4` on main) before a release.
+4. Update stale `TODO.md` verification claims after native tests pass. Agy Neon review remains pending because the local CLI cannot start under this sandbox's socket restrictions; an independent source review informed the roadmap.
