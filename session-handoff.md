@@ -1,20 +1,20 @@
-# FlareUp session handoff — 2026-12-26
+# Flare handoff — 2026-12-26
 
-## Branch and location
+## Start here
 
-The writable checkout is in this workspace under `work/flareup`, based on the user's local `codex/linux-automation-engine-plan` commit `4fe8580`. The original checkout at `/home/steven/Code/flareup` is read-only in this session and still contains the user's original uncommitted work.
+[PR #7](https://github.com/prideofszeged/flareup/pull/7) is merged on `main` at `2407f69a`. The planning branch `codex/launcher-and-automation-plan` starts at that commit. Follow [the implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) and [the build investigation](docs/BUILD_PERFORMANCE.md). No new product features ship from this planning branch.
 
-## Completed
+## Verified
 
-Automation failure accounting and rollback, local-time scheduling, Snap/XDG desktop discovery, Jump Mode safe rendering, quick-toggle exit reporting, frontend lint repairs, PR CI workflow, and revised product roadmap are committed in the writable checkout. The matching tree is published on GitHub branch `codex/linux-automation-engine-plan` in draft PR #7. See `progress.md` for check results.
+- [Merge checks](https://github.com/prideofszeged/flareup/actions/runs/51987237389) passed 42 frontend and 124 Rust tests. Use the version pins in the workflow for native builds.
+- [Debian packaging](https://github.com/prideofszeged/flareup/actions/runs/51987429792) checked out the exact merge. A clean Ubuntu amd64 runner extracted and installed `flare_1.5.0_amd64.deb` and reported `flare 1.5.0+g2407f69a`.
+- The earlier installed launcher had no Firefox Snap entry in its cache. The desktop entry existed, GIO recognized it and the app was not hidden.
 
-## Outstanding verification
+## Next session
 
-Native `cargo test` could not run locally offline because `aho-corasick v1.1.3` is not cached. PR CI built the Node sidecar and Swift wrapper and passed 124 Rust tests; frontend CI passed 42 tests. Firefox was traced to `/var/lib/snapd/desktop/applications/firefox_firefox.desktop`; discovery code changed, but installed GUI launch has not been tested. Agy Neon's CLI was blocked by the sandbox's local socket restriction; no Agy review was obtained.
+1. Run `./init.sh` and confirm the installed build with `/usr/bin/flare --version`. The package version alone is ambiguous. Confirm the Cinnamon X11 hotkey, old-cache upgrade, Snap Firefox launch and profile retention. Record actual results. Repeat separately on GNOME Wayland.
+2. Start `feat-005` with the old-cache regression fixture and desktop entry IDs. Keep product changes separate from CI improvements.
+3. Compare the native dependency and Swift cache cases before adopting changes in the main workflow. Check the nightly AppImage job separately.
+4. Resolve the public release number and the Rust clipboard dependency before broadening distribution or lifting the toolchain pin.
 
-## Next steps
-
-1. Run the manual GNOME Wayland smoke tests on the installed app before merging, including Snap Firefox.
-2. Replace the launch command's whitespace split with correct `.desktop` `Exec` parsing and test quoted paths and field codes.
-3. Upgrade or patch `wl-clipboard-rs 0.8.1` before lifting the Rust 1.99 CI pin.
-4. Resolve whether `1.5.0` is the intended release version.
+Preserve any uncommitted work in older clones. Keep machine-specific settings outside Git.

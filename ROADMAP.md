@@ -1,50 +1,44 @@
 # Flare roadmap
 
-Updated 2026-12-26. This document tracks work against code and verification rather than a percentage of Raycast features. The previous roadmap remains in Git history at commit `6f671a2`.
+Updated 2026-12-26 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) · [Build measurements](docs/BUILD_PERFORMANCE.md) · [Feature tracker](feature_list.json)
 
 ## Current baseline
 
-Flare is a Linux launcher built with Tauri, SvelteKit, Rust, and a Node sidecar. The code contains a command palette, calculator, clipboard history, snippets, AI chat, file search, extensions, downloads, system monitors, quick toggles, process controls, window management, and an automation engine. Presence in code is not a claim that every workflow works on this machine.
+[PR #7](https://github.com/prideofszeged/flareup/pull/7) landed on `main` at `2407f69a`. It adds automation failure accounting, trigger rollback, local-time scheduling fixes, XDG, Snap and system Flatpak discovery, safer Jump Mode rendering, quick-toggle exit handling and CI. The merge passed 42 frontend and 124 Rust tests. An Ubuntu runner installed a Debian package and reported `flare 1.5.0+g2407f69a`. Interactive desktop results are still needed.
 
-The local automation branch is ahead of GitHub `main`. Its pending work includes automation controls, logging, settings, and a declared version of `1.5.0` versus `0.1.4` on `main`. Resolve the release number before publishing a release. The baseline verification path is `./init.sh`; it runs frontend type checking, formatting/lint, and frontend tests. Native Rust tests require a separate command and native build prerequisites.
+Flare already has a command palette, calculator, clipboard history, snippets, AI chat, search, quicklinks, extensions, system controls, downloads, a tray with Show and Quit, and an automation editor with history. The next release should make the launcher reliable and let people inspect a useful automation before enabling it.
 
-## P0 — Stabilize and publish the current branch
+## P0 — Verify the upgrade and fix launch failures
 
-1. Make the automation run record reflect nonzero shell exits, preserve stdout/stderr, and report failed steps even when the policy continues. Test failure and cancellation transitions.
-2. Roll back saved automation state when trigger registration fails. Verify enabling, editing, importing, and disabling with hotkey and schedule triggers.
-3. Discover applications from XDG data paths, Snap, and Flatpak; verify Firefox appears and launches from a desktop session. Show launch errors without hiding the palette. Parse `.desktop` `Exec` quoting and field codes correctly for broader application coverage; the current whitespace split is incomplete.
-4. Remove Jump Mode's raw HTML rendering of filenames. Check quick-toggle process exit status and keep commands off the async runtime's blocking path.
-5. Pass type checking, formatting, ESLint, frontend tests, Rust formatting, and native tests in a fresh checkout. Keep local agent settings out of Git. Pin the Swift toolchain for the bundled binary module; use Rust 1.99 until the locked `wl-clipboard-rs 0.8.1` dependency is replaced or patched for Rust 1.100+. Review the PR before merging.
+1. Reproduce the Firefox Snap case on Cinnamon X11 with an existing cache. Test an upgrade, a fresh install and a second launch. Repeat shortcut, launch, clipboard, toggles and process checks on GNOME Wayland. Record what each desktop supports.
+2. Preserve desktop file identity, resolve XDG overrides, cover user Flatpaks, refresh outdated caches and use the desktop launch service for quoted paths and field codes. Surface failures in the palette and count successful dispatches only.
+3. Test trigger registration failure and recovery across restarts. Ensure history identifies the correct source. Guard against late events after disable, misleading run status and silently executing stale drafts.
 
-**Exit criteria:** a fresh checkout passes the checks; an automation that exits 7 records a failed step and run; a failed trigger registration leaves the previous saved configuration usable; Firefox's Snap desktop entry is found; a filename containing HTML is rendered as text. Manual launcher and automation smoke tests pass on the user's desktop.
+**Release gate** — Firefox opens or gains focus from the palette. Failed launches have a visible recovery path. Settings survive upgrades. Disabled triggers stay inactive and cancellation plus shell failures produce accurate history.
 
-## P1 — Prove the Linux desktop experience
+## P1 — Make automations understandable
 
-1. Run a repeatable Ubuntu GNOME Wayland session: startup, palette hotkey, Firefox launch, clipboard, process actions, file search, import/export, schedule wake-up, package install, and uninstall/reinstall preserving data.
-2. Add X11 monitor parser fixtures for negative coordinates, disconnected outputs, and malformed geometry before changing Wayland window behavior. Treat GNOME, KDE, and Sway as separate integration targets.
-3. Measure startup time and palette search p95 on this machine with a defined dataset, then fix the slowest measured path. Capture memory and background CPU before adding a tray process.
-4. Make the docs and release notes match observed behavior. Replace claims such as “80% parity” with tested capabilities and known limitations. Update `TODO.md`, which still claims Rust compilation passed in an older session.
+1. Preview an unsaved workflow using sample inputs and explain each side effect. Validate imports atomically. Keep imported workflows disabled and untrusted until reviewed.
+2. Add editable examples for opening a project and copying the latest download path. A new user should be able to run either by keyboard without editing JSON.
+3. Measure startup, search latency, idle memory and CPU. Add negative-coordinate and disconnected-monitor fixtures to the X11 parser. Show unavailable features per desktop.
 
-**Exit criteria:** a saved smoke-test record and benchmark numbers; Wayland limitations are explicit; no claim of a supported compositor is based only on the presence of code.
+**Release gate** — Preview performs no external actions. Both examples have an observable result, an actionable failure state and a history entry.
 
-## P2 — New capabilities, after P0 and P1
+## P2 — Expand the useful workflows
 
-1. **Automation preview:** show resolved variables, command arguments, expected side effects, confirmation gates, and import risk before a workflow is enabled. Keep preview free of side effects.
-2. **Linux event templates:** begin with download completion and file arrival, with debounce, deduplication, permissions, and run history. Add DBus and systemd signals only after the trigger lifecycle is reliable.
-3. **Extension diagnostics:** explain why a Raycast extension does not run and suggest available Linux substitutions.
-4. **Starter workflows:** ship a small set of editable, local-first examples such as rename a completed download and copy its path. Each template uses preview, explicit trust, and a visible run history.
-5. **Background indicator:** add an optional tray only when scheduling and startup behavior are proven stable.
+1. Trigger a local workflow when a download finishes. Bind it to that exact file, suppress duplicates and prevent startup replay. Then add one explicitly selected folder.
+2. Explain extension failures per command with missing requirements, Linux alternatives and a way to recheck. Build on the existing compatibility checker.
+3. Evaluate an opt-in local voice bridge using approved command IDs after manual runs and preview are reliable.
 
-## Deferred from the previous roadmap
+## Engineering work alongside the roadmap
 
-- **Remote webhooks:** useful for Home Assistant and n8n, but need authentication, local network exposure controls, and a proven trigger lifecycle. Settings alone do not make this feature operational.
-- **Macro recording and broad Wayland window control:** keyboard injection and window operations differ by compositor. Start with one measured desktop integration rather than promising general GNOME/KDE/Sway support.
-- **Settings sync:** decide what can safely sync across machines after import/export and local recovery are reliable. Clipboard, credentials, and automation trust must not silently travel with settings.
-- **System tray, container commands, extension hot reload:** lower impact than launcher correctness and trustworthy workflows for the next release.
+- Compare repeat builds against fresh builds with identical sources. Prioritize Rust cache reuse, Swift setup and the slow lint step. Keep full tests and verify installed artifacts. Keep production release options independent from development packaging.
+- Pin Rust 1.99.0 until the locked `wl-clipboard-rs 0.8.1` issue is resolved. Verify newer Rust in a separate job. Reconcile the nightly AppImage workflow with the working Linux toolchain before relying on its output.
+- Use `./init.sh` for frontend verification and the native job in [.github/workflows/ci.yml](.github/workflows/ci.yml) for Rust. Choose a distinct public version before the next release. The old and merged packages both report 1.5.0.
 
-Destructive file actions need an execution journal and recovery path before they are offered as automation steps. AI-generated workflows should go through the same preview and trust checks as manually created workflows.
+## Deferred
 
-## Decision log
-
-- The former roadmap claimed `0.1.1`, zero Rust tests, and a parity percentage; those statements are stale.
-- A separate independent source review on 2026-12-26 identified Jump Mode HTML rendering, quick-toggle result reporting, and stale roadmap claims as immediate issues. Agy Neon review remains pending because the local CLI could not start in this sandbox.
+- Move, rename and delete actions require an execution journal and recovery. AI-generated workflows must pass the same preview and trust checks.
+- Webhooks, DBus and systemd triggers follow reliable local events. Settings sync needs a clear boundary for credentials, clipboard data and trust.
+- Defer macro recording and broad compositor support until each target has a tested integration. Evaluate optional tray behavior and background resource use before adding more tray features.
+- Container commands and extension hot reload remain lower priority than dependable launching and understandable workflows.

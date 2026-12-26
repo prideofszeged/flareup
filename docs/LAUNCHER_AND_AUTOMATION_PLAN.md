@@ -1,0 +1,101 @@
+# Flare implementation plan
+
+**Baseline** [Merge of PR #7](https://github.com/prideofszeged/flareup/commit/2407f69a8c7ba415b0c6c5d9de894c64834eb4e5) · 2026-12-26 · source version 1.5.0
+
+The next release should let someone open Firefox from the keyboard, see what a workflow would do, and reuse the workflow on one completed download. This is a proposal. Only the baseline section describes work already verified.
+
+## Baseline and success criteria
+
+[The merged revision passed CI](https://github.com/prideofszeged/flareup/actions/runs/51987237389) with 42 frontend tests and 124 Rust tests. Use Ubuntu 24.04, Rust 1.99.0, Swift 6.1.2, Node 22 and pnpm 10.11.1 for reproduction. Run `./init.sh` for the frontend. Follow [.github/workflows/ci.yml](../.github/workflows/ci.yml) to build the sidecar and Swift wrapper before running the native tests.
+
+The [Ubuntu package check](https://github.com/prideofszeged/flareup/actions/runs/51987429792) verified the extracted and installed binary on a clean runner. The previous desktop installation and the merge both report package version 1.5.0. Capture `/usr/bin/flare --version` and the session type in every test record. A build from this merge must contain `+g2407f69a`. Keep versioning for a public release separate from this upgrade.
+
+| Order | Work                                   | Depends on   | Proof required                                                                                        |
+| ----- | -------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------- |
+| 0     | Upgrade and reproduce                  | Merged build | A fresh process runs the intended binary. Firefox is searchable with the old cache present.           |
+| 1     | App identity, dispatch and feedback    | 0            | One selection submits one correct launch. Failure stays actionable in the palette.                    |
+| 2     | Trigger lifecycle and run history      | 0            | Each trigger has the right source. Disable, rollback and restart leave no stale registrations.        |
+| 3     | Preview and safe import                | 2            | A draft can be inspected without running code or changing system state.                               |
+| 4     | Editable starter workflows             | 1, 3         | A user can create, preview and run a useful workflow without editing JSON.                            |
+| 5     | Completed downloads, then file arrival | 2, 3, 4      | Two simultaneous downloads use their own paths. Duplicate notifications never repeat the same action. |
+| 6     | Extension diagnostics                  | 1            | A failing command names the missing component and offers a tested next step.                          |
+
+Plan separate pull requests for each row. Split rows 1 and 5 at the boundaries below. Run the [build performance work](BUILD_PERFORMANCE.md) independently. Keep the interactive launcher usable if any background integration fails.
+
+## 0. Capture the installed baseline
+
+1. Start with Cinnamon on X11, the observed session. Record OS, desktop, display server, package version, binary revision, package source and install outcome. Quit the old process normally. Preserve the current profile and app cache on the first launch. Verify login starts the same executable and does not create duplicate instances.
+2. Press the configured shortcut, type `firefox` and launch with Enter. Repeat by clicking, then repeat with Firefox already running. Record separately whether a result appeared, dispatch succeeded, and a window opened or gained focus. Confirm the palette can regain focus on the next shortcut.
+3. If Firefox is absent, inspect the indexed directories, hidden items and entry parsing before any cache reset. The original cache lacked both the Firefox executable and Snap export directory. The Snap desktop entry exists and GIO recognizes it. The main branch adds Snap discovery. This evidence still needs a GUI test.
+4. On a disposable test profile, check a clean installation and a reinstall. Verify settings, aliases, hidden items, ranking, snippets, hotkeys and automation definitions survive. Use synthetic clipboard data. Repeat the shortcut, Firefox, clipboard, process lookup, file search and automation checks on GNOME Wayland. Record unavailable operations per desktop.
+5. Track time to first usable palette for ten cold starts and ten warm opens. For search, measure from input to the next paint with results using 50 fixed queries against 500 apps and commands, then 5,000. Record median, p95, idle CPU and resident memory after five minutes. Treat 500 ms startup and 50 ms search as provisional targets. Measure a baseline before changing performance policy.
+
+**Test record** — Record the revision, desktop, scenario, expected outcome, actual outcome, pass/fail/blocked, and sanitized evidence. Do not include clipboard contents or real workflow inputs. A successful package check alone cannot establish that Firefox opened.
+
+## 1. Make application launches predictable
+
+**1a. Identify installed applications.** In `src-tauri/src/{app,desktop,cache}.rs`, retain the desktop file ID, selected file and source directory. Use [desktop entry ID and precedence rules](https://specifications.freedesktop.org/desktop-entry/latest/file-naming.html). Apply user overrides, including hidden entries, before filtering. Keep distinct IDs with the same display name and label each source. Cover user and system Flatpak exports, Snap, XDG overrides and nested desktop files.
+
+Version the cache. Reject stale entries when the search roots or their precedence change, including when a root disappears. Rebuild old caches once and publish the refreshed list to the running palette. Add a **Refresh applications** command. Migrate old executable-based ranking, hidden items, quicklinks and preferred applications only on a unique match. Keep unresolved preferences recoverable and prompt for ambiguous choices.
+
+**1b. Dispatch a desktop entry.** Replace `split_whitespace()` in `src-tauri/src/lib.rs` with the desktop service's GIO launch path using the indexed file, including exports absent from the session search path. Pass an app ID from `src/lib/command-palette.svelte.ts` and resolve it again in Rust. Respect [Exec quoting and field codes](https://specifications.freedesktop.org/desktop-entry/latest/exec-variables.html). Keep file and URI parameters separate. Use the same resolver for application targets in `automation/actions.rs` and `quicklinks.rs`, preserving existing confirmation prompts and an explicit legacy executable option.
+
+The current palette increments usage before the attempt and only logs a launch error. Move app usage recording after accepted dispatch. Keep query and selection on failure. Show the application source and a **Refresh and retry** action. Disable duplicate submissions while dispatch is pending. [GIO dispatch success](https://docs.gtk.org/gio/method.AppInfo.launch.html) does not prove a window opened.
+
+**Tests.** Use a temporary XDG tree and a harmless argument recorder for quoted paths, spaces, literal percent, URI/file fields with and without input, duplicate names, hidden overrides, missing executables, and an app removed after indexing. Verify one invocation per Enter/click, one ranking change on success, zero on failure, and correct retry. Exercise the actual cache implementation, replacing the test-only staleness copy.
+
+## 2. Make triggers and history agree
+
+Build on the [existing automation design](LINUX_AUTOMATION_ENGINE_PLAN.md) and the failure, rollback and local-time fixes in PR #7. Reuse the existing run and step tables.
+
+1. Follow the shortcut event from `src/routes/+page.svelte` through `src/lib/viewManager.svelte.ts`. Today the plugin path invokes `automation_run_now`, which records a manual run. Pass a typed source through `automation/{models,commands,manager}.rs`. Distinguish manual palette use, explicit alias match, hotkey and schedule. Do not infer a typed trigger from a partial search.
+2. Check the engine setting, per-source policy, current saved revision and enabled flag immediately before starting automatic work. A deliberate manual run may test a disabled trigger after normal trust checks. Reject queued callbacks from replaced or disabled bindings. If the editor has unsaved changes, offer **Preview draft** or **Save and run**. Never silently run a different version.
+3. In `automation/triggers.rs`, the binding is saved before the OS accepts it. Inject a test registrar that can fail at each transition. On a failed create, edit, enable or disable, verify the automation row, saved hotkey and live registration agree. If restoration itself fails, disable the affected trigger and show a repair action. On restart reconcile once. The general hotkey restore in `src-tauri/src/lib.rs` currently runs before automation initialization. Assign one owner per binding to prevent duplicate callbacks.
+4. Show source, timestamp, step, status, exit code and limited output in the run detail. Redact sensitive values. Explain which step failed even when later steps continued. Cancellation must remain visible after a late completion.
+
+**Tests.** Exercise manual, typed, hotkey and scheduled runs, a reserved alias, an occupied shortcut, a failed registration after save, a stale callback, restart, suspend/resume and both daylight-saving transitions. Run a harmless `exit 7` under stop and continue. Verify step order, terminal state and exactly one history row. Cancel during a delay and check the next action never fires.
+
+## 3. Preview before trusting a workflow
+
+Add a read-only `automation_preview` command for a draft plus optional synthetic inputs. Return a list of steps, resolved safe arguments, unresolved references, intended effects, risk level, required confirmation and validation errors. Use the same parser and risk rules for preview and execution. Keep execution permission checks in Rust.
+
+- Split parsing from resolution in `automation/variables.rs`. The live resolver can execute `{shell:...}` via Bash. Preview must leave shell and prior-step output symbolic. Use examples for clipboard, selection and paths. Do not start a process, open a file, read the real clipboard, write a run record or register a trigger.
+- Add a keyboard-accessible preview in `src/lib/components/AutomationsView.svelte`. Show the actual draft and mark values only known at runtime. Highlight the affected field for missing variables, invalid input or a blocked step. Changes to execution-sensitive fields invalidate previous approval.
+- Keep the current disabled, untrusted import defaults. Validate the entire schema version, batch and conflicts before writing any items. Commit the batch atomically. Never accept trust from the file. Require explicit approval for high-impact steps even if convenience prompts are off. An unattended run that needs approval must pause or report a blocked step.
+
+**Tests.** Preview [the smoke fixture](automation-smoke-test.json) with its embedded trust flags. Assert zero external calls and zero writes using spies. Import it and verify it remains disabled and untrusted. Cover a malformed second record, a duplicate trigger, an unknown placeholder, a nested shell value, an edited draft, declined approval and a redacted error. Compare the preview to a real run on known sample data.
+
+## 4. Ship two workflows someone can use immediately
+
+Add an optional **Start from example** action to the editor. Reuse the existing draft schema, preview, validation, approval and history. Store independent copies with new IDs.
+
+| Example                   | User supplies              | Steps                                                                         | Failure behavior                                                            |
+| ------------------------- | -------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Open a project            | A project folder and a URL | Open the folder and then the URL                                              | Explain which target failed and let the user edit it                        |
+| Copy latest download path | An optional shortcut       | Resolve `{download.latest.path}`, copy the path and show a brief confirmation | If the file is missing or no downloads exist, leave the clipboard untouched |
+
+**Tests.** Complete both by keyboard on a fresh profile. Check that cancelling creates nothing, editing one copy leaves the template intact, a conflicting shortcut is recoverable, and each successful run has one history entry. Observe whether a new user can finish in two minutes without editing JSON. Use the result to decide whether more templates are worth adding.
+
+## 5. Respond to completed downloads
+
+**5a. Start with Downloads only.** The watcher in `src-tauri/src/downloads/watcher.rs` handles creation and rename. The manager also indexes existing files on startup. Keep that scan passive. Observe final rename or a closed write, filter temporary names, and wait for size and modification time to settle. Bound retries and skip ambiguous files with a visible reason. A create notification by itself is insufficient.
+
+Publish an immutable event with path, completion time, file identity and generation. Persist a unique claim per workflow and event before dispatch. A second download with the same name must get a new generation. Use the triggering file as `{event.path}`, since a different file may already occupy `{download.latest.path}`. Limit queue size and concurrency. Recheck permissions, path and identity at execution. Treat filenames as data and prohibit inserting event text into shell code. If interrupted after a side effect, mark the attempt uncertain for manual review and never blindly retry it.
+
+**5b. Generalize only after 5a passes.** Add one explicitly chosen watched folder and simple extension filters. Default to nonrecursive watching. Exclude symlinks escaping the folder, hidden temporary files and workflow outputs. Stop subscriptions on disable, deletion or loss of permission. Give each trigger an off switch. Start with a notification and an optional copy action. Defer move, rename and delete until recovery is designed.
+
+**Tests.** Replay a partial download, final rename, direct write, duplicate events, concurrent downloads in reverse order, same-name replacement, a deleted file, restart during a run, permission failure, a burst beyond queue capacity and a self-generated event. Confirm two files produce two correctly attributed runs, no old files replay, no unintended clipboard overwrite, and no duplicate effects.
+
+## 6. Explain extension failures
+
+Use the existing compatibility score, `extensions.rs`, `shim_registry.rs`, `cli_substitutes.rs` and `ExtensionDetailView.svelte`. Explain command-level failures with the missing API or executable, available Linux substitute, and a **Check again** action. Make the distinction between a static compatibility estimate and an observed failure clear. Inspect metadata without running extension code or installing dependencies.
+
+**Tests.** Cover a supported command, a missing CLI, a usable substitute and an unsupported macOS-only API. Ensure users can still run supported commands in a partially supported extension. Isolate the intermittent README panel test with a controlled response and wait for the panel's visible state.
+
+## Release and recovery
+
+- Keep the first change small. Start with a regression fixture for the old cache and Snap Firefox, then implement 1a. Run `./init.sh` and the native checks from CI for each change. Preserve a clean install and an upgrade case. Record actual desktop outcomes in [progress.md](../progress.md).
+- Before claiming multi-monitor support, extract the X11 geometry parser in `window_management.rs` and test negative offsets, disconnected outputs, malformed values and a missing primary. Test GNOME Wayland separately. Show unavailable operations with reasons.
+- Before upgrading, retain the prior installer and a private profile backup. Test rollback on a disposable profile first. Keep schema changes additive and preserve legacy preferences. A cache can be rebuilt. Workflow definitions and personal settings must survive. Disable event subscriptions before rolling back.
+- Ship launcher fixes independently of automation features. Hold automated triggers if a disabled workflow fires, preview performs an action or an event is duplicated. Hold package distribution if the clean install, upgrade or revision check fails.
+- After reliable manual execution, consider a local voice-command bridge. Map approved phrases to stable command IDs, preview the match and apply the same confirmation policy. Do not expose arbitrary shell execution. Defer network triggers, settings sync, recording macros and automatic file changes.
