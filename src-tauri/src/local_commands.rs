@@ -160,7 +160,32 @@ fn lookup(manager: &AutomationManager, policy: &AppSettings, id: &str) -> Option
 }
 
 // Status only returns the receipt and terminal state. Do not load step output.
-pub fn dispatch(app: &AppHandle, request: Request) -> Result<Value, &'static str> {
+pub async fn dispatch(
+    app: AppHandle,
+    request: Request,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Result<Value, &'static str> {
+    let gate = match &request {
+        Request::Run { id } if id.starts_with(AUTOMATION_COMMAND_PREFIX) => {
+            Some(app.state::<AutomationManager>().transition.clone())
+        }
+        _ => None,
+    };
+    let work = move || {
+        // Even after a transport timeout, count a running worker until it returns.
+        let _permit = permit;
+        dispatch_blocking(&app, request)
+    };
+    if let Some(gate) = gate {
+        gate.start(work).await.map_err(|_| "internal_error")?
+    } else {
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|_| "internal_error")?
+    }
+}
+
+fn dispatch_blocking(app: &AppHandle, request: Request) -> Result<Value, &'static str> {
     let policy = settings(app)?;
     if !policy.local_commands_enabled {
         return Err("disabled");
@@ -182,7 +207,7 @@ pub fn dispatch(app: &AppHandle, request: Request) -> Result<Value, &'static str
             let item = get(&id)?;
             if let Some(key) = id.strip_prefix(AUTOMATION_COMMAND_PREFIX) {
                 let run = manager
-                    .run_command(key, &item.revision)
+                    .run_command_locked(key, &item.revision)
                     .map_err(|_| "run_rejected")?;
                 Ok(json!({"id":id,"status":"accepted","runId":run.id}))
             } else {

@@ -305,6 +305,7 @@ type UseCommandPaletteActionsArgs = {
 	selectedItem: () => UnifiedItem | undefined;
 	searchText: () => string;
 	onRunPlugin: (plugin: PluginInfo, activation?: { typedAliasQuery: string }) => void;
+	onAutomationChanged?: () => void | Promise<void>;
 	onExecuteAiCommand: (command: AiCommand) => void;
 	resetState: () => void;
 	focusArgumentInput: () => void;
@@ -314,6 +315,7 @@ export function useCommandPaletteActions({
 	selectedItem,
 	searchText,
 	onRunPlugin,
+	onAutomationChanged,
 	onExecuteAiCommand,
 	resetState,
 	focusArgumentInput
@@ -481,6 +483,7 @@ export function useCommandPaletteActions({
 		if (!item || !automationId) return;
 		const enabled = Boolean(item.data?.enabled);
 		await invoke('automation_set_enabled', { id: automationId, enabled: !enabled });
+		await onAutomationChanged?.();
 		await invoke('show_hud', {
 			title: `${!enabled ? 'Enabled' : 'Disabled'} automation`
 		});

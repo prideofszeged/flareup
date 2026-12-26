@@ -66,9 +66,9 @@ pub fn register_hotkey(
                 let app = app.clone();
                 let id = saved_id.clone();
                 let revision = saved_revision.clone();
-                tauri::async_runtime::spawn_blocking(move || {
+                tauri::async_runtime::spawn(async move {
                     if let Some(manager) = app.try_state::<crate::AutomationManager>() {
-                        if let Err(error) = manager.run_hotkey(&id, &revision) {
+                        if let Err(error) = manager.run_hotkey(id.clone(), revision).await {
                             tracing::warn!(target: "automation", automation_id = %id, %error, "Hotkey-triggered automation failed");
                         }
                     }

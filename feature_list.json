@@ -49,7 +49,7 @@
 			"description": "Check registration rollback, trigger source, disabled callbacks, restart, run history and cancellation.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "Added dispatch-time source and revision checks, single-owner hotkeys, interruption recovery, editor draft choice and step exit codes. See progress.md for verification."
+			"evidence": "PR #9 adds queued starts, revision checks, palette refresh, shortcut reset rollback, retryable startup errors and run history recovery. See progress.md for verification."
 		},
 		{
 			"id": "feat-007",
@@ -97,7 +97,7 @@
 			"description": "Expose approved desktop and workflow IDs with versioned JSON and status for same-user clients.",
 			"dependencies": ["feat-006"],
 			"status": "in-progress",
-			"evidence": "Settings approvals, local CLI and private IPC. See docs/LOCAL_COMMANDS.md."
+			"evidence": "PR #9 adds settings approvals, a local CLI, retry on socket accept errors and package checks for simultaneous runs. See docs/LOCAL_COMMANDS.md."
 		},
 		{
 			"id": "feat-013",

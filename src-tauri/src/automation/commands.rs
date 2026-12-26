@@ -57,23 +57,32 @@ pub fn automation_set_enabled(
 }
 
 #[tauri::command]
-pub fn automation_run_now(
+pub fn automation_retry_trigger(
+    manager: State<'_, AutomationManager>,
+    id: String,
+    revision: String,
+) -> Result<(), String> {
+    manager.retry_trigger(&id, &revision)
+}
+
+#[tauri::command]
+pub async fn automation_run_now(
     manager: State<'_, AutomationManager>,
     id: String,
     input: Option<String>,
     revision: Option<String>,
 ) -> Result<AutomationRun, String> {
-    manager.run_automation(&id, input, revision.as_deref())
+    manager.run_automation(id, input, revision).await
 }
 
 #[tauri::command]
-pub fn automation_run_typed(
+pub async fn automation_run_typed(
     manager: State<'_, AutomationManager>,
     id: String,
     alias: String,
     revision: String,
 ) -> Result<AutomationRun, String> {
-    manager.run_typed(&id, &alias, &revision)
+    manager.run_typed(id, alias, revision).await
 }
 
 #[tauri::command]

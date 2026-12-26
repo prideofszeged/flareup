@@ -120,24 +120,33 @@ async fn serve(app: AppHandle, path: &std::path::Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     let limit = std::sync::Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let (stream, _) = listener.accept().await?;
+        let (stream, _) = accept_with_retry(|| listener.accept()).await;
         let Ok(permit) = limit.clone().try_acquire_owned() else {
             continue;
         };
         let app = app.clone();
         tokio::spawn(async move {
-            let _ = handle_stream(stream, move |request| async move {
-                tokio::task::spawn_blocking(move || {
-                    // A timeout cannot abort an in-progress desktop dispatch.
-                    // Keep it counted until the worker actually stops.
-                    let _permit = permit;
-                    crate::local_commands::dispatch(&app, request)
-                })
-                .await
-                .map_err(|_| "internal_error")?
+            let _ = handle_stream(stream, move |request| {
+                crate::local_commands::dispatch(app, request, permit)
             })
             .await;
         });
+    }
+}
+
+async fn accept_with_retry<T, F, Fut>(mut accept: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
+    loop {
+        match accept().await {
+            Ok(value) => return value,
+            Err(error) => {
+                tracing::warn!(%error, "Local command socket accept failed, retrying");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
     }
 }
 
@@ -352,5 +361,21 @@ mod tests {
         assert!(result.is_err());
         drop(listener);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn accept_error_backs_off_then_accepts_next_connection() {
+        let mut results = std::collections::VecDeque::from([
+            Err(std::io::Error::from(std::io::ErrorKind::Other)),
+            Ok(42),
+        ]);
+        let start = tokio::time::Instant::now();
+        let accepted = accept_with_retry(|| {
+            std::future::ready(results.pop_front().expect("test accept result"))
+        })
+        .await;
+        assert!(start.elapsed() >= Duration::from_millis(100));
+        assert_eq!(accepted, 42);
+        assert!(results.is_empty());
     }
 }

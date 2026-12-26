@@ -644,9 +644,13 @@
 		};
 	});
 
+	let automationRefresh = 0;
+
 	async function refreshAutomationPlugins() {
+		const request = ++automationRefresh;
 		try {
 			const automations = await invoke<AutomationSummary[]>('automation_list');
+			if (request !== automationRefresh) return;
 			automationPlugins = (automations ?? [])
 				.filter(
 					(automation) =>
@@ -667,6 +671,7 @@
 					triggerSummary: automation.triggerSummary,
 					updatedAt: automation.updatedAt,
 					triggerAlias:
+						automation.enabled &&
 						settingsStore.settings.automationEnableTypedTriggers &&
 						automation.triggerType === 'typed' &&
 						automation.triggerSummary.toLowerCase().startsWith('alias:')
@@ -677,6 +682,7 @@
 					owner: 'flare'
 				}));
 		} catch (e) {
+			if (request !== automationRefresh) return;
 			console.error('Failed to load automations:', e);
 			automationPlugins = [];
 		}
@@ -819,7 +825,11 @@
 {#if dmenuMode}
 	<DmenuView />
 {:else if currentView === 'command-palette'}
-	<CommandPalette plugins={allPlugins} onRunPlugin={viewManager.runPlugin} />
+	<CommandPalette
+		plugins={allPlugins}
+		onRunPlugin={viewManager.runPlugin}
+		onAutomationChanged={refreshAutomationPlugins}
+	/>
 {:else if currentView === 'settings'}
 	<SettingsView
 		plugins={pluginList}

@@ -38,6 +38,7 @@ export type AutomationSummary = {
 	trusted: boolean;
 	triggerType: string;
 	triggerSummary: string;
+	triggerError?: string | null;
 	actionCount: number;
 	lastRunAt: string | null;
 	lastRunStatus: RunStatus | null;
@@ -134,6 +135,10 @@ class AutomationsStore {
 
 	setEnabled(id: string, enabled: boolean) {
 		return invoke<void>('automation_set_enabled', { id, enabled });
+	}
+
+	retryTrigger(id: string, revision: string) {
+		return invoke<void>('automation_retry_trigger', { id, revision });
 	}
 
 	runNow(id: string, input: string | null, revision: string) {

@@ -64,3 +64,11 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Review added settings rollback, on-demand context capture, tighter socket handling, exact trigger matching and the [VoiceDesk reference adapter](scripts/voicedesk_flare.py). Local `./init.sh` passed type checks, lint and 62 frontend tests. Rust formatting passed. Native verification runs on GitHub because the local Cargo cache lacks locked dependencies.
 - Exercised VoiceDesk's GuardedRunner and DryRunner with OS execution stubbed. The package test now invokes the adapter against Flare. VoiceDesk's separate speech routing is unchanged. Follow up with real voice tests on Cinnamon and Wayland once the client is connected.
 - A workflow approval now includes the desktop entries referenced by its steps. The installed-package regression covers a delayed app launch and replacement of its desktop entry after acceptance.
+
+## PR #9 review fixes
+
+- Baseline `23001155` passed `./init.sh` with 62 frontend tests. The review identified seven defects outside that coverage.
+- Starts now wait asynchronously for edits and other starts. Revalidate the saved revision and policy after waiting. A cancelled waiter never reaches dispatch. The installed-package check gives two workflows the same deadline and starts four concurrent local requests.
+- Refresh palette data after a successful toggle. Keep the revision shown in the palette as the dispatch guard. Restore shortcut defaults as a group and roll back live registrations if the reset fails. A startup conflict leaves the workflow and approval intact. **Retry trigger** reattempts registration without saving the workflow.
+- Save and reset can replace malformed settings while surfacing database errors. The socket listener backs off and retries failed accepts. Run details mask prefixed variables, quoted values and JSON credentials before display truncation. Stored output is unchanged.
+- Both targeted UI suites passed 43 tests. Full local `./init.sh` passed type checks, lint and 67 frontend tests. Rust formatting passed. Native verification and installation run in [PR #9](https://github.com/prideofszeged/flareup/pull/9). Keep the PR open for review.

@@ -825,6 +825,7 @@ pub fn run() {
             automation::commands::automation_delete,
             automation::commands::automation_duplicate,
             automation::commands::automation_set_enabled,
+            automation::commands::automation_retry_trigger,
             automation::commands::automation_run_now,
             automation::commands::automation_run_typed,
             local_commands::local_command_catalog,

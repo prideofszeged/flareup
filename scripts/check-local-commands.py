@@ -1,4 +1,6 @@
 """Exercise installed Flare on an isolated Xvfb display and session bus in CI."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -41,6 +43,7 @@ def check(profile):
     digest = hashlib.sha256(os.fsencode(entry) + b"\0" + entry.read_bytes()).hexdigest()
     app = "desktop:fixture.desktop"
     workflow = "automation:run:demo"
+    clash = "automation:run:clash"
     group = "automation:run:group"
 
     def cli(*args, error=None):
@@ -95,9 +98,14 @@ def check(profile):
         assert (store / "flareup.db").is_file()
         assert (store / "automations.sqlite").is_file()
         with sqlite3.connect(store / "automations.sqlite") as db:
+            simultaneous = {"schedule": {"schedule": {"interval": {"seconds": 300}}}}
+            due = (datetime.now(timezone.utc) + timedelta(seconds=9)).isoformat()
             for key, trigger in [
                 ("demo", "manual"),
                 ("group", "manual"),
+                ("clash", {"hotkey": {"hotkey": "Ctrl+Alt+L", "modifiers": 3, "key": "KeyL"}}),
+                ("same-time-a", simultaneous),
+                ("same-time-b", simultaneous),
                 ("shortcut", {"hotkey": {"hotkey": "Ctrl+Alt+J", "modifiers": 3, "key": "KeyJ"}}),
             ]:
                 actions = [{"id": "s", "actionType": {"delay": {"milliseconds": 25}}}]
@@ -110,8 +118,15 @@ def check(profile):
                     (id, name, enabled, trusted, trigger_type, trigger_config_json, actions_json,
                      variables_json, failure_policy, created_at, updated_at)
                     VALUES (?,?,1,1,?,?,?,'[]','stop','v1','v1')""",
-                           (key, key, "hotkey" if key == "shortcut" else "manual",
+                           (key, key, "manual" if trigger == "manual" else next(iter(trigger)),
                             json.dumps(trigger), json.dumps(actions)))
+                if trigger == simultaneous:
+                    db.execute("INSERT INTO automation_schedule_state VALUES (?,?,NULL)", (key, due))
+        with sqlite3.connect(store / "hotkeys.db") as hotkeys:
+            assert hotkeys.execute("SELECT command_id FROM hotkeys WHERE modifiers=3 AND key='KeyL'").fetchone() == ("builtin:lock-screen",)
+        with sqlite3.connect(store / "flareup.db") as settings:
+            settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
+                             (json.dumps({"localCommandApprovals": {clash: "v1"}}),))
     finally:
         stop(child)
 
@@ -119,12 +134,14 @@ def check(profile):
     child = start()
     try:
         with sqlite3.connect(store / "flareup.db") as settings:
-            policy = {"localCommandsEnabled": True,
-                      "localCommandApprovals": {app: digest, workflow: "v1"}}
+            policy = json.loads(settings.execute("SELECT value FROM app_settings WHERE key='app_settings'").fetchone()[0])
+            policy["localCommandsEnabled"] = True
+            policy["localCommandApprovals"].update({app: digest, workflow: "v1"})
             settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
                              (json.dumps(policy),))
-        assert {c["id"] for c in cli("list")["commands"]} == {app, workflow}
+        assert {c["id"] for c in cli("list")["commands"]} == {app, workflow, clash}
         assert cli("describe", app)["kind"] == "application"
+        assert cli("describe", clash)["kind"] == "workflow"
         cli("run", "/bin/true", error="not_approved")
         assert not marker.exists()
         client = Client()
@@ -146,7 +163,7 @@ def check(profile):
         print("PASS: opt-in, desktop dispatch, changed entry, workflow receipt and status")
         with sqlite3.connect(store / "automations.sqlite") as db:
             def runs():
-                return db.execute("SELECT trigger_source,status FROM automation_runs ORDER BY started_at").fetchall()
+                return db.execute("SELECT trigger_source,status FROM automation_runs WHERE automation_id IN ('demo','shortcut') ORDER BY started_at").fetchall()
             subprocess.run(["xdotool", "key", "ctrl+alt+j"], check=True, env=env)
             expected = [("command", "Succeeded"), ("hotkey", "Succeeded")]
             wait_for(lambda: runs() == expected, "hotkey source")
@@ -160,6 +177,21 @@ def check(profile):
             time.sleep(0.5)
             assert runs() == expected
             print("PASS: restart, single hotkey callback, private history, expired approval, disabled trigger")
+
+            assert db.execute("SELECT enabled,updated_at FROM automations WHERE id='clash'").fetchone() == (1, "v1")
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                ids = {result["runId"] for result in pool.map(lambda _: cli("run", clash), range(4))}
+            assert len(ids) == 4
+            wait_for(lambda: all(cli("status", run)["status"] == "succeeded" for run in ids),
+                     "concurrent local runs on a workflow with a busy hotkey")
+            print("PASS: startup clash preserves approval, enabled state and four concurrent CLI runs")
+
+            def both_scheduled():
+                rows = db.execute("SELECT automation_id,status FROM automation_runs WHERE trigger_source='schedule' ORDER BY automation_id").fetchall()
+                return rows == [("same-time-a", "Succeeded"), ("same-time-b", "Succeeded")]
+
+            wait_for(both_scheduled, "both schedules at the same instant")
+            print("PASS: simultaneous schedules each produced one successful run")
 
             # Approve the group alone. Changing a nested app must invalidate it,
             # even when the change happens after acceptance and before launch.

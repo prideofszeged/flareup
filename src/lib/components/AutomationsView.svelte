@@ -147,13 +147,36 @@
 
 	const isDraftDirty = $derived(!!selectedAutomation && draftFingerprint() !== savedFingerprint);
 
+	const selectedSummary = $derived(
+		automationsStore.automations.find((item) => item.id === selectedId)
+	);
+	let retrying = $state(false);
+
+	async function retryTrigger(item: AutomationSummary) {
+		if (retrying) return;
+		clearMessages();
+		retrying = true;
+		try {
+			await automationsStore.retryTrigger(item.id, item.updatedAt);
+			statusMessage = `Trigger restored for "${item.name}"`;
+		} catch (error) {
+			localError = error instanceof Error ? error.message : String(error);
+		} finally {
+			await refreshList();
+			retrying = false;
+		}
+	}
+
 	function bounded(value: string | null | undefined, limit = 500): string | null {
 		if (!value) return null;
 		const redacted = value
 			.replace(/\b(bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[redacted]')
 			.replace(
-				/\b(password|passwd|token|secret|api[_-]?key)\s*([=:])\s*([^\s,;]+)/gi,
-				'$1$2[redacted]'
+				/(["']?\b(?:[a-z0-9]+[_-])*(?:password|passwd|(?:access|refresh|auth)?token|secret(?:[_-]?(?:access[_-]?)?key)?|api[_-]?key)["']?\s*[:=]\s*)("(?:\\[\s\S]|[^"\\])*(?:"|$)|'(?:\\[\s\S]|[^'\\])*(?:'|$)|[^\s,;&}]+)/gi,
+				(_, key: string, raw: string) => {
+					const quote = raw[0] === '"' || raw[0] === "'" ? raw[0] : '';
+					return key + quote + '[redacted]' + quote;
+				}
 			);
 		return redacted.length > limit ? `${redacted.slice(0, limit)}…` : redacted;
 	}
@@ -1039,6 +1062,9 @@
 								<span class="ml-auto text-xs">{automation.enabled ? 'Enabled' : 'Disabled'}</span>
 							</div>
 							<div class="text-muted-foreground text-xs">{automation.triggerSummary}</div>
+							{#if automation.triggerError}
+								<span class="text-xs text-amber-300">Trigger unavailable</span>
+							{/if}
 							<div class="text-muted-foreground text-xs">
 								Last run: {statusChip(automation.lastRunStatus)} ({formatDate(
 									automation.lastRunAt
@@ -1060,11 +1086,28 @@
 		</aside>
 
 		<section class="min-h-0 overflow-y-auto p-4">
+			{#if selectedSummary?.triggerError}
+				{@const item = selectedSummary}
+				<div
+					role="alert"
+					class="mb-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm text-amber-200"
+				>
+					<p>Flare couldn't register this trigger. The workflow is still enabled.</p>
+					<p class="my-1 text-xs break-words">{bounded(item.triggerError)}</p>
+					<button
+						class="rounded border border-amber-500/50 px-2 py-1 text-xs"
+						disabled={retrying}
+						onclick={() => retryTrigger(item)}
+					>
+						{retrying ? 'Retrying…' : 'Retry trigger'}
+					</button>
+				</div>
+			{/if}
 			{#if localError}
 				<div
 					class="mb-3 rounded-md border border-red-500/50 bg-red-500/10 px-3 py-2 text-sm text-red-200"
 				>
-					{localError}
+					{bounded(localError)}
 				</div>
 			{/if}
 			{#if statusMessage}
@@ -1611,7 +1654,7 @@
 					<div
 						class="mb-2 rounded-md border border-red-500/50 bg-red-500/10 px-3 py-2 text-xs text-red-200"
 					>
-						{runError}
+						{bounded(runError)}
 					</div>
 				{/if}
 				{#if isLoadingRuns}

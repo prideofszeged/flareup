@@ -79,11 +79,33 @@ impl Origin<'_> {
     }
 }
 
+// Wait off the GUI thread. Dropping a waiting schedule or timing out a
+// socket request cancels its place in the queue, before a worker can start.
+// Once accepted, the worker owns the guard only through run creation.
+#[derive(Default, Clone)]
+pub(crate) struct RunGate(Arc<tokio::sync::Mutex<()>>);
+
+impl RunGate {
+    pub(crate) async fn start<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let guard = self.0.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            work()
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Clone)]
 pub struct AutomationManager {
     db: Arc<Mutex<Connection>>,
-    transition: Arc<Mutex<()>>,
+    pub(crate) transition: RunGate,
     app_handle: tauri::AppHandle,
+    trigger_errors: Arc<Mutex<HashMap<String, String>>>,
     scheduled_tasks: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
     running_tasks: Arc<Mutex<HashMap<String, AbortHandle>>>,
 }
@@ -105,6 +127,7 @@ impl AutomationManager {
             db: Arc::new(Mutex::new(conn)),
             transition: Default::default(),
             app_handle,
+            trigger_errors: Default::default(),
             scheduled_tasks: Arc::new(Mutex::new(HashMap::new())),
             running_tasks: Arc::new(Mutex::new(HashMap::new())),
         })
@@ -121,10 +144,41 @@ impl AutomationManager {
     }
 
     // Avoid waiting on a worker that might itself be waiting on the GUI thread.
-    fn begin_transition(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+    fn begin_transition(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
         self.transition
+            .0
             .try_lock()
             .map_err(|_| "Automation change in progress. Try again.".into())
+    }
+
+    // A failure to acquire an OS shortcut is session state. Only rollback
+    // failures where we cannot restore a known binding change the saved state.
+    fn trigger_errors(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.trigger_errors
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn restore_registration(&self, a: &Automation) -> Result<(), String> {
+        self.register_enabled_automation(a).inspect_err(|error| {
+            self.trigger_errors().insert(a.id.clone(), error.clone());
+        })
+    }
+
+    pub fn retry_trigger(&self, id: &str, revision: &str) -> Result<(), String> {
+        let _guard = self.begin_transition()?;
+        let a = self.get_automation(id)?;
+        if !a.enabled || revision != a.updated_at || !self.trigger_errors().contains_key(id) {
+            return Err("Trigger changed. Refresh the workflow list.".into());
+        }
+        let settings = self.automation_settings();
+        if !settings.automation_engine_enabled
+            || (matches!(a.trigger, TriggerConfig::Schedule { .. })
+                && !settings.automation_enable_schedule_triggers)
+        {
+            return Err("Enable this trigger in automation settings first.".into());
+        }
+        self.restore_registration(&a)
     }
 
     fn disable_after_failure(&self, a: &Automation, error: String) -> String {
@@ -152,7 +206,7 @@ impl AutomationManager {
         manager: &SettingsManager,
         new: &AppSettings,
     ) -> Result<(), String> {
-        let old = manager.get_settings().map_err(|e| e.to_string())?;
+        let old = manager.settings_before_save().map_err(|e| e.to_string())?;
         let triggers_changed = old.automation_engine_enabled != new.automation_engine_enabled
             || old.automation_enable_schedule_triggers != new.automation_enable_schedule_triggers;
         if !triggers_changed {
@@ -188,13 +242,12 @@ impl AutomationManager {
             if active(old) == active(new) {
                 continue;
             }
-            let result = if active(new) {
-                self.register_enabled_automation(&a)
-            } else {
-                self.unregister_enabled_automation(&a)
-            };
-            if let Err(error) = result {
-                failures.push(self.disable_after_failure(&a, error));
+            if active(new) {
+                if let Err(error) = self.restore_registration(&a) {
+                    failures.push(format!("{}: {}", a.name, error));
+                }
+            } else if let Err(error) = self.unregister_enabled_automation(&a) {
+                failures.push(format!("{}: {}", a.name, error));
             }
         }
         if failures.is_empty() {
@@ -612,8 +665,10 @@ impl AutomationManager {
                         )
                     })?;
                 let last_run_status: Option<String> = row.get(10)?;
+                let id: String = row.get(0)?;
                 Ok(AutomationSummary {
-                    id: row.get(0)?,
+                    trigger_error: self.trigger_errors().get(&id).cloned(),
+                    id,
                     name: row.get(1)?,
                     description: row.get(2)?,
                     icon: row.get(3)?,
@@ -689,29 +744,52 @@ impl AutomationManager {
         Ok(())
     }
 
-    pub fn run_automation(
+    pub async fn run_automation(
         &self,
-        id: &str,
+        id: String,
         input: Option<String>,
-        revision: Option<&str>,
+        revision: Option<String>,
     ) -> Result<AutomationRun, String> {
-        self.run(id, Origin::Manual(revision), input)
+        let manager = self.clone();
+        self.transition
+            .start(move || manager.run(&id, Origin::Manual(revision.as_deref()), input))
+            .await?
     }
 
-    pub fn run_typed(
+    pub async fn run_typed(
+        &self,
+        id: String,
+        alias: String,
+        revision: String,
+    ) -> Result<AutomationRun, String> {
+        let manager = self.clone();
+        self.transition
+            .start(move || {
+                manager.run(
+                    &id,
+                    Origin::Typed {
+                        alias: &alias,
+                        revision: &revision,
+                    },
+                    None,
+                )
+            })
+            .await?
+    }
+
+    pub async fn run_hotkey(&self, id: String, revision: String) -> Result<AutomationRun, String> {
+        let manager = self.clone();
+        self.transition
+            .start(move || manager.run(&id, Origin::Hotkey(&revision), None))
+            .await?
+    }
+
+    // Local dispatch acquires the gate before reading the workflow and its approval.
+    pub(crate) fn run_command_locked(
         &self,
         id: &str,
-        alias: &str,
         revision: &str,
     ) -> Result<AutomationRun, String> {
-        self.run(id, Origin::Typed { alias, revision }, None)
-    }
-
-    pub fn run_hotkey(&self, id: &str, revision: &str) -> Result<AutomationRun, String> {
-        self.run(id, Origin::Hotkey(revision), None)
-    }
-
-    pub fn run_command(&self, id: &str, revision: &str) -> Result<AutomationRun, String> {
         self.run(id, Origin::Command(revision), None)
     }
 
@@ -721,7 +799,6 @@ impl AutomationManager {
         origin: Origin<'_>,
         input: Option<String>,
     ) -> Result<AutomationRun, String> {
-        let _guard = self.begin_transition()?;
         let trigger_source = origin.name();
         let automation = self.get_automation(id)?;
         let approved_apps = origin.validate(&automation, &self.automation_settings())?;
@@ -1299,6 +1376,12 @@ impl AutomationManager {
     }
 
     fn register_enabled_automation(&self, automation: &Automation) -> Result<(), String> {
+        self.register_trigger(automation)?;
+        self.trigger_errors().remove(&automation.id);
+        Ok(())
+    }
+
+    fn register_trigger(&self, automation: &Automation) -> Result<(), String> {
         if !self.automation_settings().automation_engine_enabled {
             return Ok(());
         }
@@ -1336,6 +1419,12 @@ impl AutomationManager {
     }
 
     fn unregister_enabled_automation(&self, automation: &Automation) -> Result<(), String> {
+        self.unregister_trigger(automation)?;
+        self.trigger_errors().remove(&automation.id);
+        Ok(())
+    }
+
+    fn unregister_trigger(&self, automation: &Automation) -> Result<(), String> {
         tracing::debug!(
             target: "automation",
             automation_id = %automation.id,
@@ -1438,11 +1527,14 @@ impl AutomationManager {
                     tokio::time::sleep(schedules::duration_until(scheduled_at)).await;
                 }
 
-                if let Err(error) = app_handle.state::<AutomationManager>().run(
-                    &automation_id_for_task,
-                    Origin::Schedule(&revision),
-                    None,
-                ) {
+                let manager = app_handle.state::<AutomationManager>().inner().clone();
+                let gate = manager.transition.clone();
+                let id = automation_id_for_task.clone();
+                let expected = revision.clone();
+                let result = gate
+                    .start(move || manager.run(&id, Origin::Schedule(&expected), None))
+                    .await;
+                if let Err(error) = result.and_then(|run| run) {
                     tracing::error!(
                         target: "automation",
                         automation_id = %automation_id_for_task,
@@ -1472,6 +1564,7 @@ impl AutomationManager {
 
     fn summary_from_automation(&self, automation: &Automation) -> AutomationSummary {
         AutomationSummary {
+            trigger_error: self.trigger_errors().get(&automation.id).cloned(),
             id: automation.id.clone(),
             name: automation.name.clone(),
             description: automation.description.clone(),
@@ -1759,6 +1852,52 @@ mod tests {
             last_run_at: None,
             last_run_status: None,
         }
+    }
+
+    #[tokio::test]
+    async fn simultaneous_starts_wait_for_edits_and_run_once_per_source() {
+        let gate = RunGate::default();
+        let editing = gate.0.lock().await;
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let mut tasks = Vec::new();
+        for source in ["schedule-a", "schedule-b", "hotkey", "command"] {
+            let queued = gate.clone();
+            let runs = observed.clone();
+            tasks.push(tokio::spawn(async move {
+                queued
+                    .start(move || runs.lock().unwrap().push(source))
+                    .await
+                    .unwrap();
+            }));
+            tokio::task::yield_now().await;
+        }
+        assert!(observed.lock().unwrap().is_empty());
+        drop(editing);
+        for task in tasks {
+            task.await.unwrap();
+        }
+        let mut runs = observed.lock().unwrap().clone();
+        runs.sort();
+        assert_eq!(runs, ["command", "hotkey", "schedule-a", "schedule-b"]);
+    }
+
+    #[tokio::test]
+    async fn cancelled_waiter_cannot_dispatch_later() {
+        let gate = RunGate::default();
+        let editing = gate.0.lock().await;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        assert!(tokio::time::timeout(
+            std::time::Duration::from_millis(20),
+            gate.start(move || {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        )
+        .await
+        .is_err());
+        drop(editing);
+        gate.start(|| ()).await.unwrap();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

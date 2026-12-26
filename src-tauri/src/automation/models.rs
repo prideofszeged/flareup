@@ -175,6 +175,8 @@ pub struct AutomationSummary {
     pub trusted: bool,
     pub trigger_type: String,
     pub trigger_summary: String,
+    #[serde(default)]
+    pub trigger_error: Option<String>,
     pub updated_at: String,
     pub action_count: usize,
     pub last_run_at: Option<String>,

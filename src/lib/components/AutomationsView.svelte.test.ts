@@ -56,6 +56,7 @@ const store = vi.hoisted(() => ({
 	delete: vi.fn(),
 	duplicate: vi.fn(),
 	setEnabled: vi.fn(),
+	retryTrigger: vi.fn(),
 	runNow: vi.fn(),
 	cancelRun: vi.fn(),
 	getRuns: vi.fn(async () => []),
@@ -111,6 +112,55 @@ describe('AutomationsView.svelte', () => {
 				lastRunStatus: null
 			}
 		];
+	});
+
+	it('surfaces a startup shortcut conflict and retries without toggling or saving the workflow', async () => {
+		Object.assign(store.automations[0], {
+			triggerType: 'hotkey',
+			triggerSummary: 'Ctrl+Alt+J',
+			updatedAt: 'saved-v1',
+			triggerError: 'Shortcut is occupied'
+		});
+		render(AutomationsView, { onBack: vi.fn() });
+		expect(await screen.findByRole('alert')).toHaveTextContent('Shortcut is occupied');
+		await user.click(screen.getByRole('button', { name: 'Retry trigger' }));
+		await waitFor(() => expect(store.retryTrigger).toHaveBeenCalledWith('auto-1', 'saved-v1'));
+		expect(store.setEnabled).not.toHaveBeenCalled();
+		expect(store.update).not.toHaveBeenCalled();
+		expect(store.fetchAutomations).toHaveBeenCalledTimes(2);
+	});
+
+	it('hides credentials in run errors, step errors and output before truncating', async () => {
+		const run = {
+			id: 'run-1234',
+			triggerSource: 'manual',
+			startedAt: '2026-12-26T09:00:00Z',
+			status: 'failed'
+		};
+		(store.getRuns as ReturnType<typeof vi.fn>).mockResolvedValueOnce([run]);
+		store.getRun.mockResolvedValueOnce({
+			...run,
+			errorMessage: 'GITHUB_TOKEN=hiddenA access_token=hiddenB',
+			steps: [
+				{
+					id: 's1',
+					actionIndex: 0,
+					actionType: 'shell',
+					status: 'failed',
+					exitCode: 7,
+					stdout: 'AWS_SECRET_ACCESS_KEY=hiddenC {"token":"hiddenD","safe":"visible"}',
+					stderr: 'password=\'hiddenE and spaces\' client_secret="hiddenF, with spaces"',
+					errorMessage: 'Bearer hiddenG\napi-key=hiddenH token=hiddenI'
+				}
+			]
+		});
+		render(AutomationsView, { onBack: vi.fn() });
+		await user.click(await screen.findByRole('button', { name: 'Details' }));
+		await screen.findByText(/exit 7/);
+		const output = document.body.textContent ?? '';
+		expect(output).not.toMatch(/hidden[A-I]|and spaces|with spaces/);
+		expect(output).toContain('"token":"[redacted]","safe":"visible"');
+		expect(output.match(/\[redacted\]/g)).toHaveLength(9);
 	});
 
 	it('offers a choice when the draft changed and runs only the saved version when requested', async () => {
