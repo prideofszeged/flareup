@@ -4,6 +4,7 @@
 	import SettingItem from './SettingItem.svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import { Input } from '$lib/components/ui/input';
+	import LocalCommandSettings from './LocalCommandSettings.svelte';
 
 	const { settings } = $derived(settingsStore);
 
@@ -64,6 +65,25 @@
 				/>
 			{/snippet}
 		</SettingItem>
+	</SettingSection>
+
+	<SettingSection
+		title="Local Commands"
+		description="Approve specific desktop actions for local integrations"
+	>
+		<SettingItem
+			label="Enable local commands"
+			description="Allow approved apps and workflows to be started by local integrations"
+		>
+			{#snippet control()}
+				<Checkbox
+					checked={settings.localCommandsEnabled}
+					onCheckedChange={(checked) =>
+						settingsStore.updateSetting('localCommandsEnabled', checked === true)}
+				/>
+			{/snippet}
+		</SettingItem>
+		<LocalCommandSettings />
 	</SettingSection>
 
 	<SettingSection title="Safety Defaults" description="Default behavior for risky actions">

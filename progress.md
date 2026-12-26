@@ -55,3 +55,10 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Shortcut activation focuses the native window and webview directly. The delayed mouse click has been removed. Quick Kill handles search shortcuts on the input and avoids duplicate actions from nested buttons. The port dialog takes focus and returns it to the previous control on close.
 - Local `./init.sh` passed type checking, lint and 55 frontend tests, including eight new keyboard regressions. The tests mock all process actions. Rust formatting passed. Native tests and package installation run on GitHub.
 - Desktop check for the preview on Cinnamon X11 and GNOME Wayland: open Quick Kill from the palette, type `fire` immediately without clicking, then press Escape. Avoid Enter while a real app is selected. Repeat after hiding and showing Flare, check Process Manager and its Ctrl+K dialog, then try file search and clipboard history.
+
+## Automation reliability and local commands
+
+- PR #8 merged as `8aed01c9`. The user confirmed Firefox launch and keyboard focus in Quick Kill. The preview matches the merge tree. The merged build passed 55 frontend and 127 native tests, Debian installation and reinstallation.
+- The new branch adds source and revision checks, hotkey ownership, guarded history updates, restart recovery, exit codes and an explicit choice before running an edited draft. Local commands are off by default. Approval is per desktop entry or saved workflow. The [interface contract](docs/LOCAL_COMMANDS.md) describes how a client can use it.
+- Startup verification passed 55 tests. The combined local `./init.sh` passed type checks, lint and 61 tests. Rust formatting passed. The local Cargo cache lacks locked dependencies. Verify native tests and the isolated installed-package smoke job in the PR before release.
+- VoiceDesk's separate speech routing is unchanged. Follow up with the guarded runner integration and a real voice test on Cinnamon. Check Wayland separately.

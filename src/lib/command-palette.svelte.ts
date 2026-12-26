@@ -102,7 +102,7 @@ export function useCommandPaletteItems({
 				'data.title',
 				'data.pluginTitle',
 				'data.description',
-				'data.triggerAlias',
+
 				'data.triggerSummary',
 				'data.name',
 				'data.comment',
@@ -189,6 +189,18 @@ export function useCommandPaletteItems({
 				alias: commandToAlias.get(result.item.id)
 			}));
 
+			// Do not turn fuzzy aliases into a manual action. A title can still be
+			// selected deliberately, but an alias contributes only on an exact match.
+			for (const item of allSearchableItems) {
+				if (
+					item.type === 'plugin' &&
+					item.data?.triggerAlias?.toLowerCase() === termLower &&
+					!items.some((result) => result.id === item.id)
+				) {
+					items.push({ ...item, score: 20000 });
+				}
+			}
+
 			// Check if search term matches an alias exactly or partially
 			const aliasMatch = Object.entries(aliases).find(
 				([alias]) => alias.toLowerCase() === termLower || alias.toLowerCase().startsWith(termLower)
@@ -249,8 +261,6 @@ export function useCommandPaletteItems({
 			if (typedAlias && termLower) {
 				if (typedAlias === termLower) {
 					typedTriggerScore = 20000;
-				} else if (typedAlias.startsWith(termLower)) {
-					typedTriggerScore = 12000;
 				}
 			}
 			item.score = Math.max(item.score, frecencyScore + textScore, typedTriggerScore);
@@ -295,7 +305,8 @@ export function useCommandPaletteItems({
 
 type UseCommandPaletteActionsArgs = {
 	selectedItem: () => UnifiedItem | undefined;
-	onRunPlugin: (plugin: PluginInfo) => void;
+	searchText: () => string;
+	onRunPlugin: (plugin: PluginInfo, activation?: { typedAliasQuery: string }) => void;
 	onExecuteAiCommand: (command: AiCommand) => void;
 	resetState: () => void;
 	focusArgumentInput: () => void;
@@ -303,6 +314,7 @@ type UseCommandPaletteActionsArgs = {
 
 export function useCommandPaletteActions({
 	selectedItem,
+	searchText,
 	onRunPlugin,
 	onExecuteAiCommand,
 	resetState,
@@ -387,7 +399,16 @@ export function useCommandPaletteActions({
 				break;
 			}
 			case 'plugin': {
-				onRunPlugin(item.data as PluginInfo);
+				const plugin = item.data as PluginInfo & { triggerAlias?: string };
+				const typedAlias = plugin.triggerAlias?.trim();
+				const explicitTypedAlias = Boolean(
+					typedAlias && typedAlias.toLowerCase() === searchText().trim().toLowerCase()
+				);
+				if (explicitTypedAlias) {
+					onRunPlugin(plugin, { typedAliasQuery: searchText().trim() });
+				} else {
+					onRunPlugin(plugin);
+				}
 				break;
 			}
 			case 'app': {

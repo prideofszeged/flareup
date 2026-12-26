@@ -648,7 +648,7 @@ fn truncate_64k(s: String) -> String {
     s[..truncate_at].to_string()
 }
 
-fn action_type_name(action: &ActionType) -> &'static str {
+pub(super) fn action_type_name(action: &ActionType) -> &'static str {
     match action {
         ActionType::TypeText { .. } => "typeText",
         ActionType::KeyCombo { .. } => "keyCombo",

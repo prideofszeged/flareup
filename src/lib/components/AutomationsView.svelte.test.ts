@@ -113,6 +113,34 @@ describe('AutomationsView.svelte', () => {
 		];
 	});
 
+	it('offers a choice when the draft changed and runs only the saved version when requested', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'Changed draft');
+		await user.click(screen.getByRole('button', { name: 'Run saved' }));
+		expect(
+			await screen.findByText('The draft has unsaved changes. Choose which version to run.')
+		).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Run saved version' }));
+		await waitFor(() =>
+			expect(store.runNow).toHaveBeenCalledWith('auto-1', null, expect.any(String))
+		);
+		expect(store.update).not.toHaveBeenCalled();
+	});
+
+	it('does not run when saving the changed draft fails', async () => {
+		(store.update as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('save failed'));
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'Changed draft');
+		await user.click(screen.getByRole('button', { name: 'Run saved' }));
+		await user.click(await screen.findByRole('button', { name: 'Save and run' }));
+		await screen.findByText('save failed');
+		expect(store.runNow).not.toHaveBeenCalled();
+	});
+
 	it('renders automation list and editor for selected automation', async () => {
 		render(AutomationsView, {
 			onBack: vi.fn()

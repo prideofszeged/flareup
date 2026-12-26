@@ -61,8 +61,19 @@ pub fn automation_run_now(
     manager: State<'_, AutomationManager>,
     id: String,
     input: Option<String>,
+    revision: Option<String>,
 ) -> Result<AutomationRun, String> {
-    manager.run_automation(&id, input)
+    manager.run_automation(&id, input, revision.as_deref())
+}
+
+#[tauri::command]
+pub fn automation_run_typed(
+    manager: State<'_, AutomationManager>,
+    id: String,
+    alias: String,
+    revision: String,
+) -> Result<AutomationRun, String> {
+    manager.run_typed(&id, &alias, &revision)
 }
 
 #[tauri::command]

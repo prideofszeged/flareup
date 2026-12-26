@@ -43,6 +43,7 @@
 		triggerType?: string;
 		triggerSummary?: string;
 		triggerAlias?: string;
+		updatedAt?: string;
 	};
 
 	const storePlugin: PluginInfo = {
@@ -664,6 +665,7 @@
 					enabled: automation.enabled,
 					triggerType: automation.triggerType,
 					triggerSummary: automation.triggerSummary,
+					updatedAt: automation.updatedAt,
 					triggerAlias:
 						settingsStore.settings.automationEnableTypedTriggers &&
 						automation.triggerType === 'typed' &&
@@ -695,12 +697,20 @@
 		void refreshAutomationPlugins();
 
 		listen<string>('deep-link', (event) => {
+			if (event.payload.includes('automation:run:')) {
+				console.warn('[Deep link] Ignored raw automation command activation');
+				return;
+			}
 			viewManager.handleDeepLink(event.payload, allPlugins);
 		});
 
 		// Listen for hotkey-triggered commands
 		listen<string>('execute-command', (event) => {
 			const commandId = event.payload;
+			if (commandId.startsWith('automation:run:')) {
+				console.warn('[Hotkey] Ignored raw automation command activation');
+				return;
+			}
 
 			// Find the plugin for this command
 			const plugin = allPlugins.find((p) => p.pluginPath === commandId);

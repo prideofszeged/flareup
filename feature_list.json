@@ -41,7 +41,7 @@
 			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "PR #7 is installed and the upgraded cache includes Firefox Snap. PR #8 uses desktop IDs, GIO, a versioned cache and in-palette retry. Firefox Snap launch was confirmed on the merged build. PR #8 also focuses primary search fields without a simulated click. Desktop focus and regression checks on the preview remain open."
+			"evidence": "PR #8 merged at 8aed01c9. Firefox Snap launches and Quick Kill focus were confirmed on Cinnamon X11. Broader desktop and upgrade checks remain."
 		},
 		{
 			"id": "feat-006",
@@ -49,7 +49,7 @@
 			"description": "Check registration rollback, trigger source, disabled callbacks, restart, run history and cancellation.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "PR #7 added failure accounting, scheduling and rollback code. End-to-end registration checks remain open."
+			"evidence": "Added dispatch-time source and revision checks, single-owner hotkeys, interruption recovery, editor draft choice and step exit codes. See progress.md for verification."
 		},
 		{
 			"id": "feat-007",
@@ -89,7 +89,63 @@
 			"description": "Evaluate warm Rust and Swift caches, parallel lint and verified fast Debian builds while preserving all tests.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "PR #8 shares a checksummed Swift cache between tests and development packaging. The first native run saved the cache and passed all 124 baseline tests. See docs/BUILD_PERFORMANCE.md."
+			"evidence": "PR #8 added checked Swift and Rust package caches. Warm PR package job 3m 24s and cold merge package job 7m 49s. Further measurements pending."
+		},
+		{
+			"id": "feat-012",
+			"name": "Local command interface",
+			"description": "Expose approved desktop and workflow IDs with versioned JSON and status for same-user clients.",
+			"dependencies": ["feat-006"],
+			"status": "in-progress",
+			"evidence": "Settings approvals, local CLI and private IPC. See docs/LOCAL_COMMANDS.md."
+		},
+		{
+			"id": "feat-013",
+			"name": "VoiceDesk integration",
+			"description": "Map exact phrases to approved IDs through the guarded runner. Verify cancellation, dry run and observed outcomes.",
+			"dependencies": ["feat-012", "feat-007"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-014",
+			"name": "Named workspaces",
+			"description": "Group project apps, directories and URLs with recoverable partial results.",
+			"dependencies": ["feat-007", "feat-008"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-015",
+			"name": "Favorites and aliases",
+			"description": "Pin stable IDs without conveying permissions. Warn on conflicting aliases.",
+			"dependencies": ["feat-005"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-016",
+			"name": "Contextual commands",
+			"description": "Offer app-aware suggestions and optional selected-text actions.",
+			"dependencies": ["feat-012"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-017",
+			"name": "Natural-language workflow drafts",
+			"description": "Produce a reviewable, untrusted draft and require validation and preview.",
+			"dependencies": ["feat-007"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-018",
+			"name": "File organization and recovery",
+			"description": "Journal file operations and test restore before enabling moves or renames.",
+			"dependencies": ["feat-009"],
+			"status": "not-started",
+			"evidence": ""
 		}
 	],
 	"shipped": [

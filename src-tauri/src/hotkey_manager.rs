@@ -188,26 +188,33 @@ impl HotkeyManager {
         command_id: String,
         shortcut: Shortcut,
     ) -> Result<(), String> {
-        // Try to unregister first in case it's still registered from a previous crashed session
-        let _ = app.global_shortcut().unregister(shortcut);
+        self.register_shortcut_with_handler(app, command_id, shortcut, |app, command_id| {
+            let _ = app.emit_to(
+                tauri::EventTarget::labeled("main"),
+                "execute-command",
+                command_id,
+            );
+        })
+    }
 
-        // Register the shortcut
-        app.global_shortcut()
-            .register(shortcut)
-            .map_err(|e| format!("Failed to register hotkey: {}", e))?;
-
-        // Set up the handler
+    /// Register a shortcut with a callback. `on_shortcut` performs registration itself;
+    /// calling `register` first attempts to claim the same shortcut twice.
+    pub fn register_shortcut_with_handler<F>(
+        &self,
+        app: &AppHandle,
+        command_id: String,
+        shortcut: Shortcut,
+        dispatch: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&AppHandle, &str) + Send + Sync + 'static,
+    {
         let command_id_clone = command_id.clone();
         app.global_shortcut()
             .on_shortcut(shortcut, move |app, _, event| {
                 if event.state() == ShortcutState::Pressed {
                     tracing::debug!("Hotkey pressed for command: {}", command_id_clone);
-                    // Emit event to execute command
-                    let _ = app.emit_to(
-                        tauri::EventTarget::labeled("main"),
-                        "execute-command",
-                        &command_id_clone,
-                    );
+                    dispatch(app, &command_id_clone);
                 }
             })
             .map_err(|e| format!("Failed to set hotkey handler: {}", e))?;
@@ -230,10 +237,11 @@ impl HotkeyManager {
             .lock()
             .expect("registered hotkeys mutex poisoned");
 
-        if let Some(shortcut) = registered.remove(command_id) {
+        if let Some(shortcut) = registered.get(command_id).copied() {
             app.global_shortcut()
                 .unregister(shortcut)
                 .map_err(|e| format!("Failed to unregister hotkey: {}", e))?;
+            registered.remove(command_id);
 
             tracing::info!("Unregistered hotkey for command: {}", command_id);
         }
@@ -407,6 +415,46 @@ pub fn format_hotkey(modifiers: u8, key: &str) -> String {
     parts.join("+")
 }
 
+pub fn is_automation_command_id(command_id: &str) -> bool {
+    command_id.starts_with(crate::automation::triggers::AUTOMATION_COMMAND_PREFIX)
+}
+
+pub(crate) fn replace_binding_with<T, R, P, U>(
+    register: R,
+    persist: P,
+    unregister: U,
+) -> Result<(), String>
+where
+    R: FnOnce() -> Result<T, String>,
+    P: FnOnce() -> Result<(), String>,
+    U: FnOnce(T) -> Result<(), String>,
+{
+    let binding = register()?;
+    if let Err(persist_error) = persist() {
+        return match unregister(binding) {
+            Ok(()) => Err(persist_error),
+            Err(cleanup_error) => Err(format!(
+                "{persist_error}; failed to roll back live hotkey: {cleanup_error}"
+            )),
+        };
+    }
+    Ok(())
+}
+
+fn register_config(
+    manager: &HotkeyManager,
+    app: &AppHandle,
+    config: &HotkeyConfig,
+) -> Result<(), String> {
+    let mods = modifiers_from_bits(config.modifiers).ok_or("Invalid modifiers")?;
+    let code = string_to_code(&config.key).ok_or("Invalid key code")?;
+    manager.register_shortcut(
+        app,
+        config.command_id.clone(),
+        Shortcut::new(Some(mods), code),
+    )
+}
+
 /// Get default hotkey configurations
 pub fn get_default_hotkeys() -> Vec<HotkeyConfig> {
     vec![
@@ -449,6 +497,9 @@ pub async fn set_command_hotkey(
     key: String,
 ) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
+    if is_automation_command_id(&command_id) {
+        return Err("Automation hotkeys are managed by their automation".into());
+    }
 
     // Check for conflicts
     if let Some(conflict) = manager.detect_conflict(modifiers, &key)? {
@@ -466,31 +517,68 @@ pub async fn set_command_hotkey(
         key: key.clone(),
     };
 
-    // Save to database
-    manager.save_hotkey(&config)?;
+    let previous = manager
+        .get_all_hotkeys()?
+        .into_iter()
+        .find(|saved| saved.command_id == command_id);
+    if previous.is_some() {
+        manager.unregister_shortcut(&app, &command_id)?;
+    }
 
-    // Unregister old shortcut if exists
-    let _ = manager.unregister_shortcut(&app, &command_id);
+    if let Err(register_error) = register_config(&manager, &app, &config) {
+        if let Some(previous) = previous.as_ref() {
+            if let Err(restore_error) = register_config(&manager, &app, previous) {
+                return Err(format!(
+                    "{register_error}; failed to restore prior hotkey: {restore_error}"
+                ));
+            }
+        }
+        return Err(register_error);
+    }
 
-    // Register new shortcut
-    let mods = modifiers_from_bits(modifiers).ok_or("Invalid modifiers")?;
-    let code = string_to_code(&key).ok_or("Invalid key code")?;
-    let shortcut = Shortcut::new(Some(mods), code);
-
-    manager.register_shortcut(&app, command_id, shortcut)?;
-
+    if let Err(persist_error) = manager.save_hotkey(&config) {
+        let cleanup = manager.unregister_shortcut(&app, &command_id);
+        let restore = previous
+            .as_ref()
+            .map(|old| register_config(&manager, &app, old));
+        return match (cleanup, restore) {
+            (Ok(()), Some(Err(restore_error))) => Err(format!(
+                "{persist_error}; failed to restore prior hotkey: {restore_error}"
+            )),
+            (Err(cleanup_error), _) => Err(format!(
+                "{persist_error}; failed to roll back live hotkey: {cleanup_error}"
+            )),
+            _ => Err(persist_error),
+        };
+    }
     Ok(())
 }
 
 #[tauri::command]
 pub async fn remove_command_hotkey(app: AppHandle, command_id: String) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
+    if is_automation_command_id(&command_id) {
+        return Err("Automation hotkeys are managed by their automation".into());
+    }
 
-    // Unregister from Tauri
+    let saved = manager
+        .get_all_hotkeys()?
+        .into_iter()
+        .find(|config| config.command_id == command_id);
+
+    // Unregister from Tauri before removing persisted state.
     manager.unregister_shortcut(&app, &command_id)?;
 
-    // Remove from database
-    manager.remove_hotkey(&command_id)?;
+    if let Err(error) = manager.remove_hotkey(&command_id) {
+        if let Some(saved) = saved {
+            if let Err(restore_error) = register_config(&manager, &app, &saved) {
+                return Err(format!(
+                    "{error}; failed to restore live hotkey: {restore_error}"
+                ));
+            }
+        }
+        return Err(error);
+    }
 
     Ok(())
 }
@@ -509,24 +597,96 @@ pub async fn check_hotkey_conflict(
 pub async fn reset_hotkeys_to_defaults(app: AppHandle) -> Result<(), String> {
     let manager = app.state::<HotkeyManager>();
 
-    // Get all current hotkeys and unregister them
+    // Remove only generic bindings; automation owns its own records and callbacks.
     let current = manager.get_all_hotkeys()?;
-    for config in current {
-        let _ = manager.unregister_shortcut(&app, &config.command_id);
-        let _ = manager.remove_hotkey(&config.command_id);
+    for config in &current {
+        if is_automation_command_id(&config.command_id) {
+            continue;
+        }
+        manager.unregister_shortcut(&app, &config.command_id)?;
     }
 
-    // Apply defaults
+    // Register defaults before persisting them. A failed registration leaves the saved
+    // configuration intact so the user can retry after resolving the conflict.
     let defaults = get_default_hotkeys();
     for config in defaults {
-        manager.save_hotkey(&config)?;
+        if let Some(conflict) = manager.detect_conflict(config.modifiers, &config.key)? {
+            if conflict != config.command_id && !is_automation_command_id(&conflict) {
+                return Err(format!("Hotkey already assigned to: {conflict}"));
+            }
+        }
+        if let Err(error) = register_config(&manager, &app, &config) {
+            return Err(error);
+        }
+        if let Err(error) = manager.save_hotkey(&config) {
+            let _ = manager.unregister_shortcut(&app, &config.command_id);
+            return Err(error);
+        }
+    }
 
-        let mods = modifiers_from_bits(config.modifiers).ok_or("Invalid modifiers")?;
-        let code = string_to_code(&config.key).ok_or("Invalid key code")?;
-        let shortcut = Shortcut::new(Some(mods), code);
-
-        let _ = manager.register_shortcut(&app, config.command_id, shortcut);
+    for config in current {
+        if !is_automation_command_id(&config.command_id)
+            && !get_default_hotkeys()
+                .iter()
+                .any(|default| default.command_id == config.command_id)
+        {
+            manager.remove_hotkey(&config.command_id)?;
+        }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod binding_lifecycle_tests {
+    use super::replace_binding_with;
+    use std::cell::RefCell;
+
+    #[test]
+    fn failed_registration_does_not_persist_or_cleanup_unowned_binding() {
+        let persisted = RefCell::new(false);
+        let cleanup_called = RefCell::new(false);
+        let result = replace_binding_with::<(), _, _, _>(
+            || Err("occupied".into()),
+            || {
+                *persisted.borrow_mut() = true;
+                Ok(())
+            },
+            |_| {
+                *cleanup_called.borrow_mut() = true;
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("occupied".into()));
+        assert!(!*persisted.borrow());
+        assert!(!*cleanup_called.borrow());
+    }
+
+    #[test]
+    fn failed_persistence_unregisters_new_binding() {
+        let cleaned = RefCell::new(None);
+        let result = replace_binding_with(
+            || Ok("new-binding"),
+            || Err("disk full".into()),
+            |binding| {
+                *cleaned.borrow_mut() = Some(binding);
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err("disk full".into()));
+        assert_eq!(*cleaned.borrow(), Some("new-binding"));
+    }
+
+    #[test]
+    fn failed_unregister_reports_stale_binding_cleanup() {
+        let result = replace_binding_with(
+            || Ok(7),
+            || Err("write failed".into()),
+            |_| Err("os refused unregister".into()),
+        );
+        assert_eq!(
+            result,
+            Err("write failed; failed to roll back live hotkey: os refused unregister".into())
+        );
+    }
 }

@@ -1,0 +1,143 @@
+"""Exercise installed Flare on an isolated Xvfb display and session bus in CI."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import tempfile
+import time
+
+
+def wait_for(check, label, seconds=15):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Timed out waiting for {label}")
+
+
+def check(profile):
+    data = profile / "data"
+    runtime = profile / "run"
+    runtime.mkdir(mode=0o700)
+    home = profile / "home"
+    (home / "Downloads").mkdir(parents=True)
+    env = dict(os.environ, HOME=str(home), XDG_RUNTIME_DIR=str(runtime),
+               XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(profile / "config"),
+               XDG_CACHE_HOME=str(profile / "cache"), GDK_BACKEND="x11",
+               WEBKIT_DISABLE_DMABUF_RENDERER="1")
+    store = data / "dev.byteatatime.flare"
+    entry = data / "applications/fixture.desktop"
+    entry.parent.mkdir(parents=True)
+    marker = profile / "launched"
+    entry.write_text("[Desktop Entry]\nType=Application\nName=Fixture\n"
+                     f"Exec=/usr/bin/touch {marker}\n")
+    digest = hashlib.sha256(os.fsencode(entry) + b"\0" + entry.read_bytes()).hexdigest()
+    app = "desktop:fixture.desktop"
+    workflow = "automation:run:demo"
+
+    def cli(*args, error=None):
+        result = subprocess.run(["/usr/bin/flare", "command", *args], env=env,
+                                text=True, capture_output=True, timeout=8)
+        assert result.returncode == (1 if error else 0), (args, result)
+        reply = json.loads(result.stdout)
+        assert reply["version"] == 1 and reply["ok"] == (error is None), reply
+        assert reply.get("error") == error, reply
+        return reply.get("data")
+
+    def start():
+        child = subprocess.Popen(["/usr/bin/flare"], env=env, stdout=subprocess.DEVNULL)
+        try:
+            def ready():
+                assert child.poll() is None, f"Flare exited with {child.returncode}"
+                if not (runtime / "flare-command.sock").is_socket():
+                    return False
+                try:
+                    cli("list", error="disabled")
+                    return True
+                except AssertionError as e:
+                    if "service_unavailable" not in str(e):
+                        raise
+                    return False
+            wait_for(ready, "Flare socket", 30)
+            return child
+        except BaseException:
+            stop(child)
+            raise
+
+    def stop(child):
+        child.terminate()
+        try:
+            child.wait(4)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(4)
+
+    cli("list", error="service_unavailable")
+    child = start()
+    try:
+        assert (store / "flareup.db").is_file()
+        assert (store / "automations.sqlite").is_file()
+        with sqlite3.connect(store / "automations.sqlite") as db:
+            for key, trigger in [
+                ("demo", "manual"),
+                ("shortcut", {"hotkey": {"hotkey": "Ctrl+Alt+J", "modifiers": 3, "key": "KeyJ"}}),
+            ]:
+                db.execute("""INSERT INTO automations
+                    (id, name, enabled, trusted, trigger_type, trigger_config_json, actions_json,
+                     variables_json, failure_policy, created_at, updated_at)
+                    VALUES (?,?,1,1,?,?,?,'[]','stop','v1','v1')""",
+                           (key, key, "manual" if key == "demo" else "hotkey",
+                            json.dumps(trigger), json.dumps([
+                                {"id": "s", "actionType": {"delay": {"milliseconds": 25}}}
+                            ])))
+    finally:
+        stop(child)
+
+    # Leave the stale socket. Restart must restore the shortcut once.
+    child = start()
+    try:
+        with sqlite3.connect(store / "flareup.db") as settings:
+            policy = {"localCommandsEnabled": True,
+                      "localCommandApprovals": {app: digest, workflow: "v1"}}
+            settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
+                             (json.dumps(policy),))
+        assert {c["id"] for c in cli("list")["commands"]} == {app, workflow}
+        assert cli("describe", app)["kind"] == "application"
+        cli("run", "/bin/true", error="not_approved")
+        assert not marker.exists()
+        assert cli("run", app)["status"] == "dispatched"
+        wait_for(marker.exists, "harmless desktop fixture")
+        entry.write_text(entry.read_text().replace("Fixture", "Changed"))
+        cli("run", app, error="not_approved")
+        receipt = cli("run", workflow)
+        assert receipt["status"] == "accepted"
+        wait_for(lambda: cli("status", receipt["runId"])["status"] == "succeeded", "workflow")
+        print("PASS: opt-in, desktop dispatch, changed entry, workflow receipt and status")
+        with sqlite3.connect(store / "automations.sqlite") as db:
+            def runs():
+                return db.execute("SELECT trigger_source,status FROM automation_runs ORDER BY started_at").fetchall()
+            subprocess.run(["xdotool", "key", "ctrl+alt+j"], check=True, env=env)
+            expected = [("command", "Succeeded"), ("hotkey", "Succeeded")]
+            wait_for(lambda: runs() == expected, "hotkey source")
+            hotkey_run = db.execute("SELECT id FROM automation_runs WHERE trigger_source='hotkey'").fetchone()[0]
+            cli("status", hotkey_run, error="run_unavailable")
+            db.execute("UPDATE automations SET updated_at='v2' WHERE id='demo'")
+            db.execute("UPDATE automations SET enabled=0 WHERE id='shortcut'")
+            db.commit()
+            cli("run", workflow, error="not_approved")
+            subprocess.run(["xdotool", "key", "ctrl+alt+j"], check=True, env=env)
+            time.sleep(0.5)
+            assert runs() == expected
+            print("PASS: restart, single hotkey callback, private history, expired approval, disabled trigger")
+    finally:
+        stop(child)
+
+
+if __name__ == "__main__":
+    if os.environ.get("FLARE_ISOLATED_TEST") != "1":
+        raise SystemExit("Requires a dedicated Xvfb display and a private session bus.")
+    with tempfile.TemporaryDirectory(prefix="flare-ci-") as tmp:
+        check(Path(tmp))

@@ -28,7 +28,7 @@
 
 	type Props = {
 		plugins: PluginInfo[];
-		onRunPlugin: (plugin: PluginInfo) => void;
+		onRunPlugin: (plugin: PluginInfo, activation?: { typedAliasQuery: string }) => void;
 	};
 
 	let { plugins, onRunPlugin }: Props = $props();
@@ -94,6 +94,7 @@
 
 	const actions = useCommandPaletteActions({
 		selectedItem: () => selectedItem,
+		searchText: () => searchText,
 		onRunPlugin,
 		onExecuteAiCommand: handleExecuteAiCommand,
 		resetState,

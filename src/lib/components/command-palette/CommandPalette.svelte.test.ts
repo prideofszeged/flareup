@@ -518,6 +518,26 @@ describe('CommandPalette.svelte', () => {
 	});
 
 	describe('6. Keyboard Navigation', () => {
+		it('passes only an exact typed alias as an explicit typed activation', async () => {
+			const automation = {
+				...mockPlugins[0],
+				title: 'Daily cleanup',
+				pluginPath: 'automation:run:automation-1',
+				triggerAlias: 'cleanup'
+			} as PluginInfo & { triggerAlias: string };
+			render(CommandPalette, { plugins: [automation], onRunPlugin });
+			const input = await screen.findByPlaceholderText('Search for apps and commands...');
+
+			await user.type(input, 'clean');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).toHaveBeenLastCalledWith(automation);
+
+			await user.clear(input);
+			await user.type(input, '  cleanup  ');
+			await user.keyboard('{Enter}');
+			expect(onRunPlugin).toHaveBeenLastCalledWith(automation, { typedAliasQuery: 'cleanup' });
+		});
+
 		it('should move selection down with ArrowDown key', async () => {
 			render(CommandPalette, { plugins: mockPlugins, onRunPlugin });
 			const listItems = await screen.findAllByTestId('list-item');

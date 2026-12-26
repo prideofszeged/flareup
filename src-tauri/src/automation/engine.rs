@@ -34,6 +34,31 @@ pub fn resolve_initial_context(
     }
 }
 
+/// An interrupted process cannot have live tasks. Mark only unfinished work
+/// failed on restart, never replay a partially executed workflow.
+pub fn recover_interrupted_runs(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let now = chrono::Utc::now().to_rfc3339();
+    tx.execute(
+        "UPDATE automation_run_steps SET status='Failed',finished_at=?1,
+        error_message='Interrupted by restart' WHERE status='Running'
+        AND run_id IN (SELECT id FROM automation_runs WHERE status='Running')",
+        params![now],
+    )?;
+    tx.execute(
+        "UPDATE automations SET last_run_status='Failed',last_run_at=?1
+        WHERE id IN (SELECT automation_id FROM automation_runs WHERE status='Running')",
+        params![now],
+    )?;
+    tx.execute(
+        "UPDATE automation_runs SET status='Failed',finished_at=?1,
+        duration_ms=CAST((julianday(?1)-julianday(started_at))*86400000 AS INTEGER),
+        error_message='Interrupted by restart' WHERE status='Running'",
+        params![now],
+    )?;
+    tx.commit()
+}
+
 pub fn create_run_record(
     conn: &Connection,
     automation_id: &str,
@@ -59,14 +84,18 @@ pub fn create_step_record(
 ) -> Result<String, String> {
     let step_id = uuid::Uuid::new_v4().to_string();
     let started_at = chrono::Utc::now().to_rfc3339();
-    let action_type_str =
-        serde_json::to_string(&action.action_type).unwrap_or_else(|_| "unknown".into());
-    conn.execute(
+    // Persist the type only. Serialized actions contain commands, paths and text.
+    let action_type_str = super::actions::action_type_name(&action.action_type);
+    let inserted = conn.execute(
         r#"INSERT INTO automation_run_steps (id, run_id, action_id, action_index, action_type, status, started_at)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"#,
+           SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS
+           (SELECT 1 FROM automation_runs WHERE id=?2 AND status='Running')"#,
         params![step_id, run_id, action.id, action_index, action_type_str, status, started_at],
     )
     .map_err(|e| e.to_string())?;
+    if inserted == 0 {
+        return Err("Run is no longer active".into());
+    }
     Ok(step_id)
 }
 
@@ -77,14 +106,16 @@ pub fn update_step_record(
     duration_ms: Option<i64>,
     stdout: Option<&str>,
     stderr: Option<&str>,
+    exit_code: Option<u32>,
     error_msg: Option<&str>,
 ) -> Result<(), String> {
     let finished_at = chrono::Utc::now().to_rfc3339();
+    let result = exit_code.map(|code| serde_json::json!({"exitCode":code}).to_string());
     conn.execute(
         r#"UPDATE automation_run_steps
-           SET status = ?1, finished_at = ?2, duration_ms = ?3, stdout = ?4, stderr = ?5, error_message = ?6
-           WHERE id = ?7"#,
-        params![status, finished_at, duration_ms, stdout, stderr, error_msg, step_id],
+           SET status = ?1, finished_at = ?2, duration_ms = ?3, stdout = ?4, stderr = ?5, error_message = ?6, result_json = ?8
+           WHERE id = ?7 AND status='Running'"#,
+        params![status, finished_at, duration_ms, stdout, stderr, error_msg, step_id, result],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -186,6 +217,23 @@ pub async fn execute_run(
             Err(_) => None,
         };
 
+        if step_id.is_none() {
+            if let Ok(conn) = db.lock() {
+                if let Ok(true) =
+                    finish_run_record(&conn, &run_id, "Failed", Some("Could not record step"))
+                {
+                    let _ = update_automation_last_run(&conn, &automation_id, "Failed");
+                    emit_run_status(
+                        &app_handle,
+                        &automation_id,
+                        &run_id,
+                        RunStatus::Failed,
+                        Some("Could not record step".into()),
+                    );
+                }
+            }
+            return;
+        }
         let resolved_action = match resolve_action_fields(&action.action_type, &current_context)
             .await
         {
@@ -207,6 +255,7 @@ pub async fn execute_run(
                             &conn,
                             step_id,
                             "Failed",
+                            None,
                             None,
                             None,
                             None,
@@ -258,6 +307,23 @@ pub async fn execute_run(
             }
         };
 
+        // Cancellation can race an asynchronous variable lookup. Do not execute
+        // the next step if the terminal record has already been committed.
+        let active = db
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT status='Running' FROM automation_runs WHERE id=?1",
+                    params![run_id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .ok()
+            })
+            .unwrap_or(false);
+        if !active {
+            return;
+        }
         let result = execute_action(&app_handle, &resolved_action).await;
 
         if let Some(error) = action_failure(&result) {
@@ -281,6 +347,7 @@ pub async fn execute_run(
                         output.and_then(|out| out.duration_ms.map(|duration| duration as i64)),
                         output.and_then(|out| out.stdout.as_deref()),
                         output.and_then(|out| out.stderr.as_deref()),
+                        output.and_then(|out| out.exit_code),
                         Some(&error),
                     );
                 }
@@ -345,6 +412,7 @@ pub async fn execute_run(
                         output.duration_ms.map(|d| d as i64),
                         output.stdout.as_deref(),
                         output.stderr.as_deref(),
+                        output.exit_code,
                         None,
                     );
                 }

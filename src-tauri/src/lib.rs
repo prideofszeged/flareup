@@ -11,6 +11,7 @@ mod cache;
 mod cli_substitutes;
 mod clipboard;
 pub mod clipboard_history;
+pub mod command_transport;
 mod debug_api;
 mod desktop;
 pub mod dmenu;
@@ -25,6 +26,7 @@ mod frecency;
 mod hotkey_manager;
 mod integrations;
 mod jump_mode;
+mod local_commands;
 mod oauth;
 mod process_management;
 mod quick_toggles;
@@ -223,11 +225,8 @@ fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
 
     let spotlight_shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
 
-    // Register the shortcut handler
+    // on_shortcut registers the shortcut and its handler together.
     tracing::info!("Registering global shortcut: Ctrl+Alt+Space");
-
-    // Try to unregister first in case it's still registered from a previous crashed session
-    let _ = app.global_shortcut().unregister(spotlight_shortcut);
 
     app.global_shortcut()
         .on_shortcut(spotlight_shortcut, move |app, shortcut, event| {
@@ -265,7 +264,6 @@ fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
             }
         })?;
 
-    app.global_shortcut().register(spotlight_shortcut)?;
     tracing::info!("Global shortcut registered successfully");
 
     Ok(())
@@ -828,6 +826,8 @@ pub fn run() {
             automation::commands::automation_duplicate,
             automation::commands::automation_set_enabled,
             automation::commands::automation_run_now,
+            automation::commands::automation_run_typed,
+            local_commands::local_command_catalog,
             automation::commands::automation_cancel_run,
             automation::commands::automation_get_runs,
             automation::commands::automation_get_run,
@@ -855,6 +855,11 @@ pub fn run() {
             app.manage(FloatingNotesManager::new(app.handle())?);
             app.manage(settings::SettingsManager::new(app.handle())?);
 
+            // Give the palette first claim on its reserved shortcut.
+            if let Err(e) = setup_global_shortcut(app) {
+                tracing::error!(error = %e, "Failed to set up global shortcut");
+            }
+
             // Initialize hotkey manager
             let hotkey_manager = hotkey_manager::HotkeyManager::new(app.handle())?;
 
@@ -863,6 +868,17 @@ pub fn run() {
                 tracing::info!("Loading {} saved hotkeys", saved_hotkeys.len());
 
                 for config in saved_hotkeys {
+                    // Rebuild automation registrations from their saved workflows below.
+                    // Never dispatch them as generic palette commands on startup.
+                    if config
+                        .command_id
+                        .starts_with(automation::triggers::AUTOMATION_COMMAND_PREFIX)
+                    {
+                        if let Err(error) = hotkey_manager.remove_hotkey(&config.command_id) {
+                            tracing::warn!(%error, "Unable to remove a saved automation hotkey");
+                        }
+                        continue;
+                    }
                     if let Some(mods) = hotkey_manager::modifiers_from_bits(config.modifiers) {
                         if let Some(code) = hotkey_manager::string_to_code(&config.key) {
                             let shortcut =
@@ -915,10 +931,8 @@ pub fn run() {
                 }
             }
 
+            command_transport::start(app.handle().clone());
             setup_background_refresh(app.handle().clone());
-            if let Err(e) = setup_global_shortcut(app) {
-                tracing::error!(error = %e, "Failed to set up global shortcut");
-            }
             setup_input_listener(app.handle());
 
             match app.path().resource_dir() {

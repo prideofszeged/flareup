@@ -49,6 +49,8 @@ pub struct AppSettings {
     pub automation_enable_schedule_triggers: bool,
     pub automation_enable_typed_triggers: bool,
     pub automation_enable_local_webhooks: bool,
+    pub local_commands_enabled: bool,
+    pub local_command_approvals: std::collections::HashMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -94,6 +96,8 @@ impl Default for AppSettings {
             automation_enable_schedule_triggers: true,
             automation_enable_typed_triggers: true,
             automation_enable_local_webhooks: false,
+            local_commands_enabled: false,
+            local_command_approvals: Default::default(),
         }
     }
 }
@@ -199,18 +203,28 @@ pub fn get_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
 pub fn save_app_settings(app_handle: AppHandle, settings: AppSettings) -> Result<(), String> {
     let manager = app_handle.state::<SettingsManager>().inner();
 
-    manager.save_settings(&settings).map_err(|e| {
-        error!("Error saving settings: {}", e);
-        format!("Failed to save settings: {}", e)
-    })
+    let previous = manager.get_settings().map_err(|e| e.to_string())?;
+    manager
+        .save_settings(&settings)
+        .map_err(|e| e.to_string())?;
+    if previous.automation_engine_enabled != settings.automation_engine_enabled
+        || previous.automation_enable_schedule_triggers
+            != settings.automation_enable_schedule_triggers
+    {
+        app_handle
+            .state::<crate::AutomationManager>()
+            .reconcile_settings(&previous, &settings)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub fn reset_app_settings(app_handle: AppHandle) -> Result<AppSettings, String> {
     let manager = app_handle.state::<SettingsManager>().inner();
-
-    manager.reset_to_defaults().map_err(|e| {
-        error!("Error resetting settings: {}", e);
-        format!("Failed to reset settings: {}", e)
-    })
+    let previous = manager.get_settings().map_err(|e| e.to_string())?;
+    let defaults = manager.reset_to_defaults().map_err(|e| e.to_string())?;
+    app_handle
+        .state::<crate::AutomationManager>()
+        .reconcile_settings(&previous, &defaults)?;
+    Ok(defaults)
 }

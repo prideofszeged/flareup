@@ -76,6 +76,9 @@
 	let selectedAutomation = $state<Automation | null>(null);
 	let isCreating = $state(false);
 	let isSaving = $state(false);
+	let isRunning = $state(false);
+	let showRunChoices = $state(false);
+	let savedFingerprint = $state('');
 	let localError = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
@@ -119,6 +122,52 @@
 		'{time}',
 		'{download.latest.path}'
 	] as const;
+
+	function draftFingerprint(): string {
+		return JSON.stringify({
+			name,
+			description,
+			icon,
+			enabled,
+			trusted,
+			failurePolicy,
+			triggerKind,
+			hotkeyDisplay,
+			hotkeyModifiers,
+			hotkeyKey,
+			typedAlias,
+			scheduleIntervalSeconds,
+			scheduleDailyTime,
+			scheduleWeeklyDay,
+			scheduleWeeklyTime,
+			actions,
+			variablesJson
+		});
+	}
+
+	const isDraftDirty = $derived(!!selectedAutomation && draftFingerprint() !== savedFingerprint);
+
+	function bounded(value: string | null | undefined, limit = 500): string | null {
+		if (!value) return null;
+		const redacted = value
+			.replace(/\b(bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, '$1[redacted]')
+			.replace(
+				/\b(password|passwd|token|secret|api[_-]?key)\s*([=:])\s*([^\s,;]+)/gi,
+				'$1$2[redacted]'
+			);
+		return redacted.length > limit ? `${redacted.slice(0, limit)}…` : redacted;
+	}
+
+	function triggerSourceLabel(source: string): string {
+		const labels: Record<string, string> = {
+			manual: 'Manual',
+			typed: 'Typed alias',
+			hotkey: 'Hotkey',
+			schedule: 'Schedule',
+			command: 'Command'
+		};
+		return labels[source] ?? 'Other';
+	}
 
 	type AutomationRunStatusEvent = {
 		automationId: string;
@@ -629,6 +678,8 @@
 			selectedAutomation = automation;
 			isCreating = false;
 			parseInput(automationToInput(automation));
+			savedFingerprint = draftFingerprint();
+			showRunChoices = false;
 			await loadRuns(id);
 		} catch (error) {
 			localError = error instanceof Error ? error.message : String(error);
@@ -659,7 +710,7 @@
 		parseInput(makeDefaultInput());
 	}
 
-	async function saveDraft() {
+	async function saveDraft(): Promise<Automation | null> {
 		clearMessages();
 		validationResult = null;
 		isSaving = true;
@@ -671,15 +722,17 @@
 				await refreshList();
 				await loadAutomation(created.id);
 				onChanged?.();
-				return;
+				return created;
 			}
 			const updated = await automationsStore.update(selectedAutomation.id, input);
 			statusMessage = `Saved automation "${updated.name}"`;
 			await refreshList();
 			await loadAutomation(updated.id);
 			onChanged?.();
+			return updated;
 		} catch (error) {
 			localError = error instanceof Error ? error.message : String(error);
+			return null;
 		} finally {
 			isSaving = false;
 		}
@@ -735,15 +788,38 @@
 
 	async function runSelected() {
 		if (!selectedAutomation) return;
+		if (isDraftDirty) {
+			showRunChoices = true;
+			return;
+		}
+		await runSaved();
+	}
+
+	async function runSaved() {
+		if (!selectedAutomation || isRunning) return;
 		clearMessages();
+		isRunning = true;
 		try {
-			await automationsStore.runNow(selectedAutomation.id, null);
+			await automationsStore.runNow(selectedAutomation.id, null, selectedAutomation.updatedAt);
 			statusMessage = `Started run for "${selectedAutomation.name}"`;
 			await loadRuns(selectedAutomation.id);
 			onChanged?.();
 		} catch (error) {
 			localError = error instanceof Error ? error.message : String(error);
+		} finally {
+			isRunning = false;
 		}
+	}
+
+	async function saveAndRun() {
+		showRunChoices = false;
+		const saved = await saveDraft();
+		if (!saved) return;
+		if (saved.id !== selectedAutomation?.id || saved.updatedAt !== selectedAutomation.updatedAt) {
+			localError = 'The saved workflow changed. Reload it before running.';
+			return;
+		}
+		await runSaved();
 	}
 
 	async function exportSelected() {
@@ -1016,9 +1092,9 @@
 				<button
 					class="border-border bg-card hover:bg-accent rounded-md border px-3 py-1.5 text-sm"
 					onclick={runSelected}
-					disabled={!selectedAutomation}
+					disabled={!selectedAutomation || isRunning || isSaving}
 				>
-					Run Now
+					{isRunning ? 'Running...' : isDraftDirty ? 'Run saved' : 'Run Now'}
 				</button>
 				<button
 					class="border-border bg-card hover:bg-accent rounded-md border px-3 py-1.5 text-sm"
@@ -1048,6 +1124,26 @@
 					Delete
 				</button>
 			</div>
+			{#if showRunChoices && isDraftDirty}
+				<div class="mb-4 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
+					<p class="mb-2">The draft has unsaved changes. Choose which version to run.</p>
+					<div class="flex gap-2">
+						<button class="rounded border px-2 py-1" onclick={saveAndRun} disabled={isSaving}
+							>Save and run</button
+						>
+						<button
+							class="rounded border px-2 py-1"
+							onclick={() => {
+								showRunChoices = false;
+								void runSaved();
+							}}>Run saved version</button
+						>
+						<button class="rounded border px-2 py-1" onclick={() => (showRunChoices = false)}
+							>Cancel</button
+						>
+					</div>
+				</div>
+			{/if}
 
 			{#if showImportExport}
 				<div class="mb-4 rounded-md border border-zinc-700 p-3">
@@ -1527,6 +1623,9 @@
 						{#each runs as run (run.id)}
 							<div class="border-border flex items-center gap-3 border-b px-3 py-2 text-xs">
 								<div class="min-w-24 font-medium">{statusChip(run.status)}</div>
+								<div class="bg-muted rounded px-1.5 py-0.5">
+									{triggerSourceLabel(run.triggerSource)}
+								</div>
 								<div class="text-muted-foreground flex-1">{formatDate(run.startedAt)}</div>
 								<button
 									class="border-border bg-card hover:bg-accent rounded border px-2 py-1"
@@ -1551,27 +1650,41 @@
 					<div class="mb-2 text-sm font-semibold">
 						Run {selectedRun.id.slice(0, 8)} • {statusChip(selectedRun.status)}
 					</div>
+					<div class="text-muted-foreground mb-2 text-xs">
+						Source: {triggerSourceLabel(selectedRun.triggerSource)} · {formatDate(
+							selectedRun.startedAt
+						)}
+					</div>
 					{#if selectedRun.errorMessage}
 						<div class="mb-2 rounded bg-red-900/40 px-2 py-1 text-xs text-red-200">
-							{selectedRun.errorMessage}
+							{bounded(selectedRun.errorMessage)}
 						</div>
 					{/if}
 					<div class="space-y-2">
 						{#each selectedRun.steps as step (step.id)}
 							<div class="rounded border border-zinc-800 px-2 py-1 text-xs">
 								<div class="mb-1 font-medium">
-									#{step.actionIndex + 1} • {statusChip(step.status)} • {step.actionId}
+									#{step.actionIndex + 1} • {statusChip(step.status)} • {step.actionType}{step.exitCode ===
+									null
+										? ''
+										: ` • exit ${step.exitCode}`}
 								</div>
 								{#if step.stdout}
 									<pre
-										class="overflow-x-auto text-[11px] break-all whitespace-pre-wrap opacity-90">{step.stdout}</pre>
+										class="overflow-x-auto text-[11px] break-all whitespace-pre-wrap opacity-90">{bounded(
+											step.stdout,
+											2000
+										)}</pre>
 								{/if}
 								{#if step.stderr}
 									<pre
-										class="overflow-x-auto text-[11px] break-all whitespace-pre-wrap text-amber-200">{step.stderr}</pre>
+										class="overflow-x-auto text-[11px] break-all whitespace-pre-wrap text-amber-200">{bounded(
+											step.stderr,
+											2000
+										)}</pre>
 								{/if}
 								{#if step.errorMessage}
-									<div class="text-[11px] text-red-300">{step.errorMessage}</div>
+									<div class="text-[11px] text-red-300">{bounded(step.errorMessage)}</div>
 								{/if}
 							</div>
 						{/each}

@@ -24,6 +24,32 @@ fn main() {
                 }
             }
         }
+        Some(Commands::Command { action }) => {
+            let result =
+                tauri::async_runtime::block_on(flare_lib::command_transport::client(action.into()));
+            match result {
+                Ok(response) => {
+                    let ok = response.ok;
+                    println!(
+                        "{}",
+                        serde_json::to_string(&response).unwrap_or_else(|_| {
+                            "{\"version\":1,\"ok\":false,\"error\":\"invalid_response\"}".into()
+                        })
+                    );
+                    if !ok {
+                        std::process::exit(1);
+                    }
+                }
+                Err(code) => {
+                    println!(
+                        "{{\"version\":1,\"ok\":false,\"error\":{}}}",
+                        serde_json::to_string(code)
+                            .unwrap_or_else(|_| "\"service_unavailable\"".into())
+                    );
+                    std::process::exit(1);
+                }
+            }
+        }
         None => {
             // Normal launcher mode
             flare_lib::run();
