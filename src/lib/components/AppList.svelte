@@ -2,14 +2,7 @@
 	import Fuse from 'fuse.js';
 	import Icon from '$lib/components/Icon.svelte';
 	import { convertFileSrc } from '@tauri-apps/api/core';
-	import { invoke } from '@tauri-apps/api/core';
-
-	type App = {
-		name: string;
-		comment?: string;
-		exec: string;
-		icon_path?: string;
-	};
+	import type { App } from '$lib/apps.svelte';
 
 	type Props = {
 		apps: App[];
@@ -40,14 +33,10 @@
 	function handleClick(index: number) {
 		const absoluteIndex = startIndex + index;
 		onItemClick(absoluteIndex);
-		const app = filteredApps[index];
-		if (app && app.exec) {
-			invoke('launch_app', { exec: app.exec }).catch(console.error);
-		}
 	}
 </script>
 
-{#each filteredApps as app, index (app.name)}
+{#each filteredApps as app, index (app.id)}
 	{@const absoluteIndex = startIndex + index}
 	<button
 		type="button"
@@ -66,6 +55,6 @@
 			<span class="font-medium">{app.name}</span>
 			<span class="text-muted-foreground text-sm">{app.comment || 'No description'}</span>
 		</div>
-		<span class="text-muted-foreground ml-auto text-xs whitespace-nowrap">System App</span>
+		<span class="text-muted-foreground ml-auto text-xs whitespace-nowrap">{app.source}</span>
 	</button>
 {/each}

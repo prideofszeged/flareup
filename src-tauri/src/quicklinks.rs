@@ -156,9 +156,27 @@ pub fn delete_quicklink(app: AppHandle, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn execute_quicklink(link: String, application: Option<String>) -> Result<(), String> {
-    if let Some(app_name) = application {
-        open_path(link, Some(app_name)).map_err(|e| e.to_string())
+pub async fn execute_quicklink(
+    app: AppHandle,
+    link: String,
+    application: Option<String>,
+) -> Result<(), String> {
+    if let Some(value) = application {
+        if value.starts_with("desktop:") {
+            return crate::launch_app(value, Some(link)).await;
+        }
+        // Old quicklinks stored Exec verbatim. Upgrade by exact, unique match only.
+        let apps = crate::cache::AppCache::get_apps(&app).map_err(|e| e.to_string())?;
+        let mut matches = apps.iter().filter(|app| app.exec == value);
+        if let Some(found) = matches.next() {
+            if matches.next().is_some() {
+                return Err(
+                    "Several applications match. Edit the quicklink and choose one.".into(),
+                );
+            }
+            return crate::launch_app(found.id.clone(), Some(link)).await;
+        }
+        open_path(link, Some(value)).map_err(|e| e.to_string())
     } else if link.starts_with("http://") || link.starts_with("https://") {
         open_url(link, None::<String>).map_err(|e| e.to_string())
     } else {

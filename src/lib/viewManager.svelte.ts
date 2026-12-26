@@ -1,4 +1,5 @@
 import type { ImageLike, PluginInfo } from '@flare/protocol';
+import { appsStore } from './apps.svelte';
 import { uiStore } from '$lib/ui.svelte';
 import { sidecarService } from '$lib/sidecar.svelte';
 import type { Quicklink } from './quicklinks.svelte';
@@ -180,6 +181,15 @@ class ViewManager {
 		}
 
 		switch (plugin.pluginPath) {
+			case 'builtin:refresh-apps': {
+				try {
+					await appsStore.fetchApps(true);
+					await invoke('show_hud', { title: `Refreshed ${appsStore.apps.length} applications` });
+				} catch (error) {
+					await invoke('show_hud', { title: `Refresh failed: ${String(error)}` });
+				}
+				break;
+			}
 			case 'builtin:store':
 				this.showExtensions();
 				return;

@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import AutomationsView from './AutomationsView.svelte';
 
+vi.mock('$lib/apps.svelte', () => ({ appsStore: { apps: [] } }));
+
 const mockWriteText = vi.fn(async (text?: string) => text);
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({
 	writeText: ((text: string) => mockWriteText(text)) as unknown as () => Promise<void>

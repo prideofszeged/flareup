@@ -1,12 +1,13 @@
-use crate::{app::App, error::AppError};
+use crate::app::App;
 use freedesktop_file_parser::{parse, EntryType};
+use gio::prelude::*;
 use rayon::prelude::*;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
+use walkdir::WalkDir;
 
 pub struct DesktopFileManager;
 
@@ -24,102 +25,143 @@ impl DesktopFileManager {
         data_dirs: Option<&str>,
     ) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
-        if let Some(data_home) = data_home.filter(|path| !path.is_empty()) {
-            dirs.push(PathBuf::from(data_home).join("applications"));
-        } else if let Some(home) = home {
-            dirs.push(PathBuf::from(home).join(".local/share/applications"));
+        let user = data_home
+            .filter(|p| Path::new(p).is_absolute())
+            .map(PathBuf::from)
+            .or_else(|| {
+                home.filter(|p| Path::new(p).is_absolute())
+                    .map(|p| Path::new(p).join(".local/share"))
+            });
+        if let Some(user) = &user {
+            dirs.push(user.join("applications"));
         }
-
-        for data_dir in data_dirs
-            .unwrap_or("/usr/local/share:/usr/share")
-            .split(':')
-        {
-            if !data_dir.is_empty() {
-                dirs.push(PathBuf::from(data_dir).join("applications"));
-            }
+        if let Some(roots) = data_dirs {
+            dirs.extend(
+                roots
+                    .split(':')
+                    .map(Path::new)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("applications")),
+            );
         }
-        // Some desktop sessions omit Snap's export directory from XDG_DATA_DIRS.
-        dirs.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
-        dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
-        dirs.push(PathBuf::from("/usr/local/share/applications"));
-        dirs.push(PathBuf::from("/usr/share/applications"));
-
+        // Preserve explicit XDG ordering, then add exports omitted by the session.
+        if let Some(user) = user {
+            dirs.push(user.join("flatpak/exports/share/applications"));
+        }
+        for root in [
+            "/usr/local/share",
+            "/usr/share",
+            "/var/lib/snapd/desktop",
+            "/var/lib/flatpak/exports/share",
+        ] {
+            dirs.push(Path::new(root).join("applications"));
+        }
         let mut seen = HashSet::new();
-        dirs.into_iter()
-            .filter(|dir| seen.insert(dir.clone()))
-            .collect()
+        dirs.retain(|p| seen.insert(p.clone()));
+        dirs
     }
 
-    pub fn find_desktop_files(path: &Path) -> Vec<PathBuf> {
-        let mut desktop_files = Vec::new();
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.flatten() {
+    // Resolve precedence before parsing. Even a Hidden=true tombstone without an
+    // Exec line must mask a system entry. Never follow a directory symlink loop.
+    fn entries(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
+        let mut seen = HashSet::new();
+        let mut entries = Vec::new();
+        for root in roots {
+            for entry in WalkDir::new(root)
+                .min_depth(1)
+                .sort_by_file_name()
+                .into_iter()
+                .flatten()
+            {
                 let path = entry.path();
-                if path.is_dir() {
-                    desktop_files.extend(Self::find_desktop_files(&path));
-                } else if path.extension().map_or(false, |ext| ext == "desktop") {
-                    desktop_files.push(path);
+                if !path.extension().is_some_and(|ext| ext == "desktop") || !path.is_file() {
+                    continue;
+                }
+                let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+                    continue;
+                };
+                let id = format!("desktop:{}", relative.replace('/', "-"));
+                if seen.insert(id.clone()) {
+                    entries.push((id, path.to_owned()));
                 }
             }
         }
-        desktop_files
+        entries
     }
 
-    pub fn scan_and_parse_apps() -> Result<(Vec<App>, HashMap<PathBuf, SystemTime>), AppError> {
-        let app_dirs = Self::get_app_directories();
-        let desktop_files: Vec<PathBuf> = app_dirs
-            .iter()
-            .filter(|dir| dir.exists())
-            .flat_map(|dir| Self::find_desktop_files(dir))
+    pub fn scan(roots: &[PathBuf]) -> Vec<App> {
+        let mut apps: Vec<_> = Self::entries(roots)
+            .into_par_iter()
+            .filter_map(|(id, path)| Self::parse_desktop_file(id, path))
             .collect();
-
-        let apps: Vec<App> = desktop_files
-            .par_iter()
-            .filter_map(|file_path| Self::parse_desktop_file(file_path))
-            .collect();
-
-        let unique_apps = Self::deduplicate_and_sort_apps(apps);
-
-        let dir_mod_times = Self::get_directory_modification_times(app_dirs)?;
-
-        Ok((unique_apps, dir_mod_times))
+        apps.sort_by_cached_key(|app| (app.name.to_lowercase(), app.id.clone()));
+        apps
     }
 
-    fn parse_desktop_file(file_path: &Path) -> Option<App> {
-        let content = fs::read_to_string(file_path).ok()?;
-        let desktop_file = parse(&content).ok()?;
-
-        if desktop_file.entry.hidden.unwrap_or(false)
-            || desktop_file.entry.no_display.unwrap_or(false)
+    fn parse_desktop_file(id: String, path: PathBuf) -> Option<App> {
+        let content = fs::read_to_string(&path).ok()?;
+        let entry = parse(&content).ok()?.entry;
+        if entry.hidden.unwrap_or(false)
+            || entry.no_display.unwrap_or(false)
+            || !Self::should_show_in_current_desktop(&entry.only_show_in, &entry.not_show_in)
+            || entry.name.default.is_empty()
         {
             return None;
         }
-
-        // Check OnlyShowIn and NotShowIn to filter by desktop environment
-        if !Self::should_show_in_current_desktop(
-            &desktop_file.entry.only_show_in,
-            &desktop_file.entry.not_show_in,
-        ) {
+        let EntryType::Application(fields) = entry.entry_type else {
             return None;
-        }
-
-        if let EntryType::Application(app_fields) = desktop_file.entry.entry_type {
-            if app_fields.exec.is_some() && !desktop_file.entry.name.default.is_empty() {
-                return Some(
-                    App::new(desktop_file.entry.name.default)
-                        .with_comment(desktop_file.entry.comment.map(|lc| lc.default))
-                        .with_exec(app_fields.exec)
-                        .with_icon_path(
-                            desktop_file
-                                .entry
-                                .icon
-                                .and_then(|ic| ic.get_icon_path())
-                                .and_then(|p| p.to_str().map(String::from)),
-                        ),
-                );
+        };
+        let exec = fields.exec.filter(|s| !s.trim().is_empty())?;
+        let source = if path.starts_with("/var/lib/snapd/desktop") {
+            "Snap"
+        } else if path.to_string_lossy().contains("/flatpak/exports/share/") {
+            if path.starts_with("/var/lib") {
+                "Flatpak"
+            } else {
+                "User Flatpak"
             }
+        } else if path.starts_with("/usr/") {
+            "System"
+        } else {
+            "Local"
+        };
+        Some(App {
+            id,
+            source: source.into(),
+            desktop_file: path,
+            name: entry.name.default,
+            comment: entry.comment.map(|lc| lc.default),
+            exec,
+            icon_path: entry
+                .icon
+                .and_then(|ic| ic.get_icon_path())
+                .and_then(|p| p.to_str().map(String::from)),
+        })
+    }
+
+    // Resolve IDs against the current roots. Do not accept a path or an Exec
+    // command from the webview, or use an outdated path from the disk cache.
+    pub fn launch(id: &str, target: Option<&str>) -> Result<(), String> {
+        Self::launch_from(&Self::get_app_directories(), id, target)
+    }
+
+    fn launch_from(roots: &[PathBuf], id: &str, target: Option<&str>) -> Result<(), String> {
+        let (_, path) = Self::entries(roots)
+            .into_iter()
+            .find(|(candidate, _)| candidate == id)
+            .ok_or("Application removed. Refresh applications and choose again.")?;
+        let info = gio::DesktopAppInfo::from_filename(&path)
+            .ok_or("The desktop entry is invalid or its executable is missing.")?;
+        if info.is_hidden() || !info.should_show() {
+            return Err("This application is hidden in the current desktop session.".into());
         }
-        None
+        let context = None::<&gio::AppLaunchContext>;
+        match target {
+            Some(uri) if url::Url::parse(uri).is_ok() => info.launch_uris(&[uri], context),
+            Some(file) => info.launch(&[gio::File::for_path(file)], context),
+            None => info.launch(&[], context),
+        }
+        .map_err(|e| e.to_string())
     }
 
     /// Check if an app should be shown in the current desktop environment
@@ -163,7 +205,7 @@ impl DesktopFileManager {
     }
 
     /// Get the current desktop environment(s)
-    fn get_current_desktops() -> Vec<String> {
+    pub(crate) fn get_current_desktops() -> Vec<String> {
         // XDG_CURRENT_DESKTOP can contain multiple values separated by colons
         // e.g., "Unity:GNOME" or "X-Cinnamon"
         if let Ok(desktop) = env::var("XDG_CURRENT_DESKTOP") {
@@ -177,34 +219,6 @@ impl DesktopFileManager {
 
         // Unknown desktop - show all apps
         vec![]
-    }
-
-    fn deduplicate_and_sort_apps(apps: Vec<App>) -> Vec<App> {
-        let mut unique_apps = Vec::new();
-        let mut seen_app_names = HashSet::new();
-
-        for app in apps {
-            if seen_app_names.insert(app.name.clone()) {
-                unique_apps.push(app);
-            }
-        }
-
-        unique_apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-        unique_apps
-    }
-
-    fn get_directory_modification_times(
-        app_dirs: Vec<PathBuf>,
-    ) -> Result<HashMap<PathBuf, SystemTime>, AppError> {
-        Ok(app_dirs
-            .into_iter()
-            .filter_map(|dir| {
-                fs::metadata(&dir)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .map(|mod_time| (dir, mod_time))
-            })
-            .collect())
     }
 }
 
@@ -231,5 +245,99 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn honors_custom_user_data_and_flatpak_exports() {
+        let dirs = DesktopFileManager::app_directories(
+            Some("/home/test"),
+            Some("/data"),
+            Some("relative:/custom"),
+        );
+        assert_eq!(dirs[0], PathBuf::from("/data/applications"));
+        assert_eq!(dirs[1], PathBuf::from("/custom/applications"));
+        assert!(dirs.contains(&PathBuf::from("/data/flatpak/exports/share/applications")));
+        assert!(dirs.contains(&PathBuf::from(
+            "/var/lib/flatpak/exports/share/applications"
+        )));
+        assert!(dirs.iter().all(|d| d.is_absolute()));
+    }
+
+    #[test]
+    fn precedence_applies_before_visibility_and_duplicate_names_survive() {
+        let tmp = env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let roots = [tmp.join("user"), tmp.join("system")];
+        fs::create_dir_all(&roots[0]).unwrap();
+        fs::create_dir_all(roots[1].join("tools")).unwrap();
+        let entry = "[Desktop Entry]\nType=Application\nName=Test\nExec=/bin/true\n";
+        fs::write(
+            roots[0].join("hidden.desktop"),
+            "[Desktop Entry]\nHidden=true\n",
+        )
+        .unwrap();
+        fs::write(roots[1].join("hidden.desktop"), entry).unwrap();
+        fs::write(roots[1].join("tools/one.desktop"), entry).unwrap();
+        fs::write(roots[0].join("two.desktop"), entry).unwrap();
+        fs::write(roots[1].join("two.desktop"), entry.replace("Test", "Wrong")).unwrap();
+        let apps = DesktopFileManager::scan(&roots);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].name, apps[1].name);
+        assert_eq!(apps[0].id, "desktop:tools-one.desktop");
+        assert_eq!(apps[1].id, "desktop:two.desktop");
+        assert_eq!(apps[1].desktop_file, roots[0].join("two.desktop"));
+        assert!(DesktopFileManager::launch_from(&roots, "desktop:hidden.desktop", None).is_err());
+        assert!(DesktopFileManager::launch_from(&roots, "/bin/true", None).is_err());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gio_passes_quoted_arguments_and_handles_field_codes() {
+        use std::{os::unix::fs::PermissionsExt, thread, time::Duration};
+        let tmp = env::temp_dir().join(format!("flare test {}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let exe = tmp.join("record args");
+        let output = tmp.join("recorded");
+        let entry = tmp.join("record.desktop");
+        // Publish the file atomically so the reader cannot observe a partial write.
+        fs::write(&exe, "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\nprintf '%s\\n' \"$@\" > partial && mv partial recorded\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let roots = std::slice::from_ref(&tmp);
+        let id = "desktop:record.desktop";
+        let file = tmp.join("two words.txt");
+        let uri = "https://example.invalid/page?one=1&two=2";
+        for (field, target) in [("%u", None), ("%u", Some(uri)), ("%f", file.to_str())] {
+            fs::write(
+                &entry,
+                format!(
+                    "[Desktop Entry]\nType=Application\nName=Recorder\nExec=\"{}\" \"a b\" %% {}\n",
+                    exe.display(),
+                    field
+                ),
+            )
+            .unwrap();
+            DesktopFileManager::launch_from(roots, id, target).unwrap();
+            for _ in 0..200 {
+                if output.exists() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let mut expected = vec!["a b", "%"];
+            expected.extend(target);
+            assert_eq!(
+                fs::read_to_string(&output)
+                    .unwrap()
+                    .lines()
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            fs::remove_file(&output).unwrap();
+        }
+        fs::remove_file(&exe).unwrap();
+        assert!(DesktopFileManager::launch_from(roots, id, None).is_err());
+        fs::remove_file(&entry).unwrap();
+        assert!(DesktopFileManager::launch_from(roots, id, None).is_err());
+        fs::remove_dir_all(tmp).unwrap();
     }
 }

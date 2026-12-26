@@ -6,7 +6,7 @@ import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import type { Quicklink } from '$lib/quicklinks.svelte';
 import { frecencyStore } from './frecency.svelte';
 import { viewManager } from './viewManager.svelte';
-import type { App } from './apps.svelte';
+import { appsStore, type App } from './apps.svelte';
 import { aliasesStore } from './aliases.svelte';
 
 export type UnifiedItem = {
@@ -77,7 +77,7 @@ export function useCommandPaletteItems({
 		const items: { type: 'plugin' | 'app' | 'quicklink' | 'ai-command'; id: string; data: any }[] =
 			[];
 		items.push(...plugins().map((p) => ({ type: 'plugin', id: p.pluginPath, data: p }) as const));
-		items.push(...installedApps().map((a) => ({ type: 'app', id: a.exec, data: a }) as const));
+		items.push(...installedApps().map((a) => ({ type: 'app', id: a.id, data: a }) as const));
 		items.push(
 			...quicklinks().map((q) => ({ type: 'quicklink', id: `quicklink-${q.id}`, data: q }) as const)
 		);
@@ -178,7 +178,7 @@ export function useCommandPaletteItems({
 		// Build reverse lookup: command_id -> alias
 		const commandToAlias = new Map<string, string>();
 		for (const [alias, commandId] of Object.entries(aliases)) {
-			commandToAlias.set(commandId, alias);
+			commandToAlias.set(appsStore.resolveId(commandId), alias);
 		}
 
 		if (term.trim()) {
@@ -195,7 +195,8 @@ export function useCommandPaletteItems({
 			);
 
 			if (aliasMatch) {
-				const [matchedAlias, commandId] = aliasMatch;
+				const [matchedAlias, storedId] = aliasMatch;
+				const commandId = appsStore.resolveId(storedId);
 				const matchedItem = allSearchableItems.find((item) => item.id === commandId);
 				if (matchedItem) {
 					// Remove if already in results (to avoid duplicates)
@@ -219,7 +220,15 @@ export function useCommandPaletteItems({
 			}));
 		}
 
-		const frecencyMap = new Map(frecencyData().map((item) => [item.itemId, item]));
+		const frecencyMap = new Map<string, { useCount: number; lastUsedAt: number }>();
+		for (const data of frecencyData()) {
+			const id = appsStore.resolveId(data.itemId);
+			const previous = frecencyMap.get(id);
+			frecencyMap.set(id, {
+				useCount: (previous?.useCount ?? 0) + data.useCount,
+				lastUsedAt: Math.max(previous?.lastUsedAt ?? 0, data.lastUsedAt)
+			});
+		}
 		const gravity = 1.8;
 
 		items.forEach((item) => {
@@ -299,22 +308,78 @@ export function useCommandPaletteActions({
 	resetState,
 	focusArgumentInput
 }: UseCommandPaletteActionsArgs) {
+	let busy = $state(false);
+	let failure = $state<{ id: string; message: string; app?: App } | null>(null);
+
+	function clearFailure() {
+		failure = null;
+	}
+
+	async function launch(app: App, refresh = false) {
+		if (busy) return;
+		busy = true;
+		clearFailure();
+		try {
+			if (refresh) {
+				await appsStore.fetchApps(true);
+				const current = appsStore.apps.find((candidate) => candidate.id === app.id);
+				if (!current)
+					throw new Error('No longer installed or visible. Choose another application.');
+				app = current;
+			}
+			await invoke('launch_app', { id: app.id });
+		} catch (error) {
+			failure = {
+				id: app.id,
+				app,
+				message: `${app.name} (${app.source}) — ${error instanceof Error ? error.message : String(error)}`
+			};
+			busy = false;
+			return;
+		}
+		// Dispatch has already succeeded. A ranking or hide error must never offer
+		// to launch the same app again.
+		try {
+			await frecencyStore.recordUsage(app.id);
+			await getCurrentWindow().hide();
+		} catch (error) {
+			console.error('Could not finish application launch:', error);
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function retryLaunch() {
+		if (failure?.app) await launch(failure.app, true);
+	}
+
 	async function executeQuicklink(quicklink: Quicklink, argument?: string) {
 		const finalLink = argument
 			? quicklink.link.replace(/\{argument\}/g, encodeURIComponent(argument))
 			: quicklink.link.replace(/\{argument\}/g, '');
-		await invoke('execute_quicklink', {
-			link: finalLink,
-			application: quicklink.application
-		});
-		resetState();
+		if (busy) return;
+		busy = true;
+		clearFailure();
+		const id = `quicklink-${quicklink.id}`;
+		try {
+			await invoke('execute_quicklink', {
+				link: finalLink,
+				application: quicklink.application
+			});
+			await frecencyStore.recordUsage(id);
+			resetState();
+		} catch (error) {
+			failure = { id, message: `${quicklink.name} — ${String(error)}` };
+		} finally {
+			busy = false;
+		}
 	}
 
-	async function handleEnter() {
-		const item = selectedItem();
-		if (!item) return;
-
-		await frecencyStore.recordUsage(item.id);
+	async function handleEnter(clicked?: UnifiedItem) {
+		const item = clicked ?? selectedItem();
+		if (!item || busy) return;
+		clearFailure();
+		if (item.type !== 'app' && item.type !== 'quicklink') await frecencyStore.recordUsage(item.id);
 
 		switch (item.type) {
 			case 'calculator': {
@@ -326,21 +391,7 @@ export function useCommandPaletteActions({
 				break;
 			}
 			case 'app': {
-				if (item.data.exec) {
-					try {
-						await invoke('launch_app', { exec: item.data.exec });
-					} catch (error) {
-						console.error('Failed to launch app:', error);
-						break;
-					}
-					// Hide window after launching app so the launched app can receive focus
-					try {
-						await getCurrentWindow().hide();
-					} catch (error) {
-						// Non-Tauri test/runtime environments won't have a native window.
-						console.error('Failed to hide current window:', error);
-					}
-				}
+				await launch(item.data as App);
 				break;
 			}
 			case 'quicklink': {
@@ -348,7 +399,7 @@ export function useCommandPaletteActions({
 				if (quicklink.link.includes('{argument}')) {
 					focusArgumentInput();
 				} else {
-					executeQuicklink(quicklink);
+					await executeQuicklink(quicklink);
 				}
 				break;
 			}
@@ -362,6 +413,9 @@ export function useCommandPaletteActions({
 	async function handleResetRanking() {
 		const item = selectedItem();
 		if (item) {
+			if (item.type === 'app' && appsStore.legacyIds.get(item.data.exec) === item.id) {
+				await frecencyStore.deleteEntry(item.data.exec);
+			}
 			await frecencyStore.deleteEntry(item.id);
 		}
 	}
@@ -451,8 +505,17 @@ export function useCommandPaletteActions({
 	}
 
 	return {
+		get failure() {
+			return failure;
+		},
+		get busy() {
+			return busy;
+		},
+		clearFailure,
+		retryLaunch,
 		executeQuicklink,
-		handleEnter,
+		handleEnter: () => handleEnter(),
+		activateItem: handleEnter,
 		handleResetRanking,
 		handleCopyDeeplink,
 		handleConfigureCommand,

@@ -23,7 +23,7 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - [PR #7](https://github.com/prideofszeged/flareup/pull/7) is merged. The default branch is `main`. The merged tree matches the reviewed head. [CI for 2407f69a](https://github.com/prideofszeged/flareup/actions/runs/51987237389) passed all 42 frontend and 124 native tests.
 - A local run of the frontend suite initially failed in the Extensions README panel test. A frontend rerun and the complete `./init.sh` rerun both passed. Retain the failure as an intermittent test to investigate.
 - [The Ubuntu packaging job](https://github.com/prideofszeged/flareup/actions/runs/51987429792) verified `flare 1.5.0+g2407f69a` before and after installation on its runner. The SHA-256 of the original `flare_1.5.0_amd64.deb` is `d31533b505326fdd696fab6e4812f3798d391d0a48d99d2c49252c42ea29caaa`. Rebuilds may have different checksums.
-- The desktop's existing build was `flare 1.5.0+g4fe85802.dirty`. The system install path was read-only in the review environment. A desktop upgrade and an interactive Firefox launch have not been verified.
+- The desktop's existing build was `flare 1.5.0+g4fe85802.dirty`. The system install path was read-only in the review environment. The upgrade was verified subsequently. Interactive launch remains open.
 - On the existing profile, Firefox was absent from the launcher cache along with the Snap export root. Its desktop entry existed and was recognized by GIO. No matching hidden item was found.
 
 ## Planning branch verification
@@ -41,3 +41,10 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 
 - The merged revision is installed. The upgraded app cache contains the Firefox Snap executable and the Snap application directory. Opening a real browser window still needs an interactive check.
 - The startup run of `./init.sh` passed all 42 tests. CI now reuses a checksummed, unpatched Swift wrapper with its runtime, keeps the existing Rust job cache, and cancels superseded PR runs. Development Debian builds verify the exact revision after an install and reinstall. The regular release profile is unchanged.
+
+## Follow-up — desktop launch behavior
+
+- [Draft PR #8](https://github.com/prideofszeged/flareup/pull/8) adds stable desktop IDs, user and system Flatpak exports, precedence before filtering, versioned cache invalidation and a **Refresh Applications** command. Legacy executable preferences resolve on read only for unique matches. The original values are left intact.
+- GIO dispatch handles application launches, quicklink targets, desktop IDs in extensions and optional application targets in automations. An existing automation using a literal executable keeps its previous behavior. A failed launch preserves the query and exposes **Refresh and retry**. Usage is recorded after dispatch.
+- Local frontend checks passed with 47 tests. Rust formatting passed. The offline native environment lacks a locked dependency, so check the PR's native job. A temporary argument recorder verified the desktop service handles quoted paths, percent escapes, a file with spaces and an HTTPS URI.
+- Manual checks still needed on Cinnamon X11 and GNOME Wayland include actual Firefox window activation, shortcut focus, preferences and calculator behavior.

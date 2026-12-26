@@ -10,8 +10,14 @@ import { focusManager } from '$lib/focus.svelte';
 import type { AiPreset } from '$lib/ai.svelte';
 import type { ScriptCommand } from '$lib/script-commands.svelte';
 
+const hide = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ hide }) }));
+
 const appsStore = vi.hoisted(() => ({
 	apps: [] as App[],
+	fetchApps: vi.fn().mockResolvedValue(undefined),
+	resolveId: (value: string) => value,
+	legacyIds: new Map<string, string>(),
 	isLoading: false
 }));
 vi.mock('$lib/apps.svelte', () => ({
@@ -95,6 +101,9 @@ describe('CommandPalette.svelte', () => {
 
 	const mockApps: App[] = [
 		{
+			id: 'desktop:test.desktop',
+			desktop_file: '/usr/share/applications/test.desktop',
+			source: 'System',
 			name: 'Test App 1',
 			comment: 'A great testing application',
 			exec: '/usr/bin/test-app-1'
@@ -274,8 +283,71 @@ describe('CommandPalette.svelte', () => {
 
 			await user.keyboard('{Enter}');
 
-			expect(mockedCore.invoke).toHaveBeenCalledWith('launch_app', { exec: mockApps[0].exec });
-			expect(frecencyStore.recordUsage).toHaveBeenCalledWith(mockApps[0].exec);
+			expect(mockedCore.invoke).toHaveBeenCalledWith('launch_app', { id: mockApps[0].id });
+			expect(frecencyStore.recordUsage).toHaveBeenCalledWith(mockApps[0].id);
+		});
+
+		it('keeps the query on failure and refreshes the same desktop ID before retrying', async () => {
+			appsStore.apps = mockApps;
+			let attempts = 0;
+			mockedCore.invoke.mockImplementation(async (command) => {
+				if (command === 'launch_app' && ++attempts === 1) throw new Error('Executable missing');
+				if (command === 'calculate_soulver') return '{"type":"none"}';
+			});
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			const search = screen.getByPlaceholderText('Search for apps and commands...');
+			await user.type(search, 'test app');
+			await user.keyboard('{Enter}');
+			expect(await screen.findByRole('alert')).toHaveTextContent('Executable missing');
+			expect(search).toHaveValue('test app');
+			expect(hide).not.toHaveBeenCalled();
+			expect(frecencyStore.recordUsage).not.toHaveBeenCalled();
+			await user.click(screen.getByRole('button', { name: /Refresh and retry/ }));
+			expect(appsStore.fetchApps).toHaveBeenCalledWith(true);
+			expect(attempts).toBe(2);
+			expect(frecencyStore.recordUsage).toHaveBeenCalledTimes(1);
+			expect(hide).toHaveBeenCalledTimes(1);
+			expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+		});
+
+		it('does not substitute another app after the failed target disappears', async () => {
+			appsStore.apps = mockApps;
+			mockedCore.invoke.mockImplementation(async (command) => {
+				if (command === 'launch_app') throw new Error('Removed');
+			});
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			await user.keyboard('{Enter}');
+			await screen.findByRole('alert');
+			appsStore.apps = [{ ...mockApps[0], id: 'desktop:replacement.desktop' }];
+			await user.keyboard('{Control>}r{/Control}');
+			expect(screen.getByRole('alert')).toHaveTextContent('No longer installed');
+			expect(mockedCore.invoke.mock.calls.filter(([cmd]) => cmd === 'launch_app')).toHaveLength(1);
+			expect(hide).not.toHaveBeenCalled();
+			expect(frecencyStore.recordUsage).not.toHaveBeenCalled();
+		});
+
+		it('launches the clicked duplicate by ID only once during a pending dispatch', async () => {
+			const snap = { ...mockApps[0], id: 'desktop:snap.desktop', source: 'Snap' };
+			appsStore.apps = [...mockApps, snap];
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => {
+				finish = resolve;
+			});
+			mockedCore.invoke.mockImplementation(async (command) => {
+				if (command === 'launch_app') await pending;
+			});
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			expect(await screen.findByText('snap.desktop')).toBeInTheDocument();
+			expect(screen.getByText('test.desktop')).toBeInTheDocument();
+			await user.click(await screen.findByText('Snap'));
+			await user.keyboard('{Enter}');
+			expect(mockedCore.invoke.mock.calls.filter(([cmd]) => cmd === 'launch_app')).toEqual([
+				['launch_app', { id: snap.id }]
+			]);
+			expect(frecencyStore.recordUsage).not.toHaveBeenCalled();
+			finish();
+			await waitFor(() => expect(hide).toHaveBeenCalledOnce());
+			expect(frecencyStore.recordUsage).toHaveBeenCalledWith(snap.id);
 		});
 
 		it('should copy the calculator answer on Enter', async () => {
@@ -421,7 +493,7 @@ describe('CommandPalette.svelte', () => {
 
 			await fireEvent.keyDown(searchInput, { key: 'h', ctrlKey: true });
 
-			expect(frecencyStore.hideItem).toHaveBeenCalledWith('/usr/bin/test-app-1');
+			expect(frecencyStore.hideItem).toHaveBeenCalledWith(mockApps[0].id);
 		});
 
 		it('should trigger "Configure Command" with Ctrl+Shift+, for a plugin', async () => {

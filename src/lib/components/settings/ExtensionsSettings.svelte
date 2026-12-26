@@ -8,6 +8,7 @@
 	import { Button } from '../ui/button';
 	import path from 'path';
 	import { open as openDialog, confirm } from '@tauri-apps/plugin-dialog';
+	import { appLabel } from '$lib/app-identity';
 	import { appsStore } from '$lib/apps.svelte';
 	import PasswordInput from '../PasswordInput.svelte';
 	import { viewManager } from '$lib/viewManager.svelte';
@@ -380,18 +381,23 @@
 											</Select.Content>
 										</Select.Root>
 									{:else if pref.type === 'appPicker'}
+										{@const appId = appsStore.resolveId(String(getPreferenceValue(pref) ?? ''))}
 										<Select.Root
-											value={(getPreferenceValue(pref) as string) || undefined}
+											value={appId || undefined}
 											onValueChange={(value) => handlePreferenceChange(pref.name, value)}
 											type="single"
 										>
 											<Select.Trigger class="w-full">
-												{@const selectedApp = apps.find((a) => a.exec === getPreferenceValue(pref))}
-												{selectedApp?.name ?? 'Select Application'}
+												{@const selectedApp = apps.find((a) => a.id === appId)}
+												{selectedApp
+													? appLabel(selectedApp)
+													: appId
+														? 'Choose an application again'
+														: 'Select Application'}
 											</Select.Trigger>
 											<Select.Content>
-												{#each apps as app (app.exec)}
-													<Select.Item value={app.exec}>{app.name}</Select.Item>
+												{#each apps as app (app.id)}
+													<Select.Item value={app.id}>{appLabel(app)}</Select.Item>
 												{/each}
 											</Select.Content>
 										</Select.Root>

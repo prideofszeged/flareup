@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { sidecarService } from '$lib/sidecar.svelte';
+	import { appsStore, type App } from '$lib/apps.svelte';
 	import { uiStore } from '$lib/ui.svelte';
 	import SettingsView from '$lib/components/SettingsView.svelte';
 	import type { PluginInfo } from '@flare/protocol';
@@ -56,6 +57,20 @@
 		preferences: [],
 		mode: 'view',
 		owner: 'raycast'
+	};
+
+	const refreshAppsPlugin: PluginInfo = {
+		title: 'Refresh Applications',
+		description: 'Rescan installed applications, including Snap and Flatpak',
+		pluginTitle: 'Flare',
+		pluginName: 'applications',
+		pluginSlug: 'applications',
+		commandName: 'refresh',
+		pluginPath: 'builtin:refresh-apps',
+		icon: 'app-window-16',
+		preferences: [],
+		mode: 'no-view',
+		owner: 'flare'
 	};
 
 	const clipboardHistoryPlugin: PluginInfo = {
@@ -542,6 +557,7 @@
 		...pluginList,
 		...automationPlugins,
 		storePlugin,
+		refreshAppsPlugin,
 		clipboardHistoryPlugin,
 		searchSnippetsPlugin,
 		createQuicklinkPlugin,
@@ -598,6 +614,9 @@
 	let dmenuMode = $state(false);
 
 	onMount(() => {
+		const unlistenApps = listen<App[]>('applications-refreshed', ({ payload }) => {
+			if (!appsStore.isLoading) appsStore.rawApps = payload;
+		});
 		// Listen for dmenu mode activation FIRST (before any other init)
 		const unlistenDmenu = listen('dmenu-mode', () => {
 			dmenuMode = true;
@@ -619,6 +638,7 @@
 
 		return () => {
 			sidecarService.stop();
+			unlistenApps.then((fn) => fn());
 			unlistenDmenu.then((fn) => fn());
 		};
 	});

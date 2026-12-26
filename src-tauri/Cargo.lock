@@ -1867,6 +1867,7 @@ dependencies = [
  "flate2",
  "freedesktop-file-parser",
  "futures-util",
+ "gio",
  "hex",
  "image",
  "keyring",

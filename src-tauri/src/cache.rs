@@ -1,89 +1,115 @@
 use crate::{app::App, desktop::DesktopFileManager, error::AppError};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+
+// Check before decoding so old bincode layouts cannot be mistaken for the new one.
+const CACHE_HEADER: &[u8] = b"FLARE-APPS-2\n";
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct SearchRoots {
+    directories: Vec<(PathBuf, Option<SystemTime>)>,
+    desktops: Vec<String>,
+}
+
+impl SearchRoots {
+    fn snapshot(roots: &[PathBuf]) -> Self {
+        Self {
+            directories: roots
+                .iter()
+                .map(|path| {
+                    let modified = fs::metadata(path).and_then(|m| m.modified()).ok();
+                    (path.clone(), modified)
+                })
+                .collect(),
+            desktops: DesktopFileManager::get_current_desktops(),
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct AppCache {
+    roots: SearchRoots,
     apps: Vec<App>,
-    dir_mod_times: HashMap<PathBuf, SystemTime>,
 }
 
 impl AppCache {
-    pub fn get_cache_path(app: &AppHandle) -> Result<PathBuf, AppError> {
+    fn get_cache_path(app: &AppHandle) -> Result<PathBuf, AppError> {
         let cache_dir = app
             .path()
             .app_cache_dir()
             .map_err(|_| AppError::DirectoryNotFound)?;
-
         fs::create_dir_all(&cache_dir)?;
         Ok(cache_dir.join("apps.bincode"))
     }
 
-    pub fn read_from_file(path: &Path) -> Result<AppCache, AppError> {
-        let file_content = fs::read(path)?;
-        let (decoded, _) =
-            bincode::serde::decode_from_slice(&file_content, bincode::config::standard())?;
+    fn read_from_file(path: &Path) -> Result<Self, AppError> {
+        let contents = fs::read(path)?;
+        let bytes = contents
+            .strip_prefix(CACHE_HEADER)
+            .ok_or_else(|| AppError::Serialization("Unrecognized app cache version".into()))?;
+        let (decoded, _) = bincode::serde::decode_from_slice(bytes, bincode::config::standard())?;
         Ok(decoded)
     }
 
-    pub fn write_to_file(&self, path: &Path) -> Result<(), AppError> {
-        let encoded = bincode::serde::encode_to_vec(self, bincode::config::standard())?;
-        fs::write(path, encoded)?;
+    fn write_to_file(&self, path: &Path) -> Result<(), AppError> {
+        let mut data = CACHE_HEADER.to_vec();
+        bincode::serde::encode_into_std_write(self, &mut data, bincode::config::standard())?;
+        let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        if let Err(err) = fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(tmp);
+            return Err(err.into());
+        }
         Ok(())
     }
 
-    pub fn is_stale(&self) -> bool {
-        DesktopFileManager::get_app_directories()
-            .into_iter()
-            .any(|dir| {
-                let current_mod_time = fs::metadata(&dir).ok().and_then(|m| m.modified().ok());
-                let cached_mod_time = self.dir_mod_times.get(&dir);
-
-                match (current_mod_time, cached_mod_time) {
-                    (Some(current), Some(cached)) => current != *cached,
-                    (None, None) => false,
-                    _ => true,
+    fn load(path: &Path, directories: &[PathBuf], force: bool) -> Vec<App> {
+        let roots = SearchRoots::snapshot(directories);
+        if !force {
+            if let Ok(saved) = Self::read_from_file(path) {
+                if saved.roots == roots {
+                    return saved.apps;
                 }
-            })
+            }
+        }
+        let cache = Self {
+            roots,
+            apps: DesktopFileManager::scan(directories),
+        };
+        if let Err(e) = cache.write_to_file(path) {
+            tracing::warn!(error = ?e, "Failed to write app cache");
+        }
+        cache.apps
     }
 
     pub fn get_apps(app: &AppHandle) -> Result<Vec<App>, AppError> {
-        let cache_path = Self::get_cache_path(app)?;
-
-        if let Ok(cached_data) = Self::read_from_file(&cache_path) {
-            if !cached_data.is_stale() {
-                return Ok(cached_data.apps);
-            }
-        }
-
-        Self::refresh_and_get_apps(app)
+        Ok(Self::load(
+            &Self::get_cache_path(app)?,
+            &DesktopFileManager::get_app_directories(),
+            false,
+        ))
     }
 
     pub fn refresh_and_get_apps(app: &AppHandle) -> Result<Vec<App>, AppError> {
-        let (apps, dir_mod_times) = DesktopFileManager::scan_and_parse_apps()?;
-        let cache_data = AppCache {
-            apps: apps.clone(),
-            dir_mod_times,
-        };
-
-        if let Ok(cache_path) = Self::get_cache_path(app) {
-            if let Err(e) = cache_data.write_to_file(&cache_path) {
-                tracing::warn!(error = ?e, "Failed to write to app cache");
-            }
-        }
-
-        Ok(apps)
+        Ok(Self::load(
+            &Self::get_cache_path(app)?,
+            &DesktopFileManager::get_app_directories(),
+            true,
+        ))
     }
 
     pub fn refresh_background(app: AppHandle) {
-        if let Err(e) = Self::refresh_and_get_apps(&app) {
-            tracing::warn!(error = ?e, "Error refreshing app cache in background");
+        match Self::refresh_and_get_apps(&app) {
+            Ok(apps) => {
+                if let Err(e) = app.emit_to("main", "applications-refreshed", &apps) {
+                    tracing::warn!(error = ?e, "Could not publish refreshed applications");
+                }
+            }
+            Err(e) => tracing::warn!(error = ?e, "Error refreshing app cache in background"),
         }
     }
 }
@@ -91,93 +117,53 @@ impl AppCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::thread;
-    use std::time::Duration;
 
-    fn setup_temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "raycast_test_cache_{}_{}",
-            name,
-            rand::random::<u32>()
-        ));
+    #[test]
+    fn upgrade_replaces_legacy_cache_and_detects_changed_search_roots() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let system = dir.join("system");
+        let snap = dir.join("snapd/desktop/applications");
+        fs::create_dir_all(&system).unwrap();
+        fs::create_dir_all(&snap).unwrap();
+        let path = dir.join("apps.bincode");
+        // Two empty collections in the old unversioned format.
+        fs::write(&path, [0u8, 0]).unwrap();
+        let entry = "firefox_firefox.desktop";
+        let body = "[Desktop Entry]\nType=Application\nName=Firefox\nExec=/snap/bin/firefox %u\n";
+        fs::write(snap.join(entry), body).unwrap();
+        let roots = [system.clone(), snap.clone()];
+        let apps = AppCache::load(&path, &roots, false);
+        assert_eq!(apps[0].id, "desktop:firefox_firefox.desktop");
+        assert_eq!(AppCache::read_from_file(&path).unwrap().apps, apps);
+        fs::write(system.join(entry), body.replace("Firefox", "Override")).unwrap();
+        assert_eq!(AppCache::load(&path, &roots, true)[0].name, "Override");
+        assert_eq!(
+            AppCache::load(&path, &[snap.clone(), system.clone()], false)[0].name,
+            "Firefox"
+        );
+        assert_eq!(
+            AppCache::load(&path, &[system.clone()], false)[0].name,
+            "Override"
+        );
+        fs::remove_dir_all(&system).unwrap();
+        assert!(AppCache::load(&path, &[system], false).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refresh_reloads_edits_inside_an_existing_entry() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn test_cache_file_roundtrip() {
-        let temp_dir = setup_temp_dir("roundtrip");
-        let cache_path = temp_dir.join("test_cache.bincode");
-
-        let mut dir_mod_times = HashMap::new();
-        dir_mod_times.insert(PathBuf::from("/test/path"), SystemTime::now());
-
-        let original_cache = AppCache {
-            apps: vec![App::new("TestApp".to_string())],
-            dir_mod_times,
-        };
-
-        original_cache.write_to_file(&cache_path).unwrap();
-
-        let read_cache = AppCache::read_from_file(&cache_path).unwrap();
-
-        assert_eq!(original_cache.apps.len(), read_cache.apps.len());
-        assert_eq!(original_cache.apps[0].name, read_cache.apps[0].name);
-        assert_eq!(original_cache.dir_mod_times, read_cache.dir_mod_times);
-
-        fs::remove_dir_all(temp_dir).unwrap();
-    }
-
-    fn get_mock_app_directories(mock_dir: PathBuf) -> Vec<PathBuf> {
-        vec![mock_dir]
-    }
-
-    fn is_stale_mock(cache: &AppCache, mock_dir: PathBuf) -> bool {
-        get_mock_app_directories(mock_dir).into_iter().any(|dir| {
-            let current_mod_time = fs::metadata(&dir).ok().and_then(|m| m.modified().ok());
-            let cached_mod_time = cache.dir_mod_times.get(&dir);
-            match (current_mod_time, cached_mod_time) {
-                (Some(current), Some(cached)) => current > *cached,
-                _ => true,
-            }
-        })
-    }
-
-    #[test]
-    fn test_is_stale_logic() {
-        let temp_dir = setup_temp_dir("is_stale");
-
-        let mod_time_before = fs::metadata(&temp_dir).unwrap().modified().unwrap();
-        let mut dir_mod_times = HashMap::new();
-        dir_mod_times.insert(temp_dir.clone(), mod_time_before);
-        let cache = AppCache {
-            apps: vec![],
-            dir_mod_times,
-        };
-        assert!(!is_stale_mock(&cache, temp_dir.clone()));
-
-        thread::sleep(Duration::from_millis(10));
-        let mut file = fs::File::create(temp_dir.join("test.txt")).unwrap();
-        file.write_all(b"Hello, world!").unwrap();
-        drop(file);
-        assert!(is_stale_mock(&cache, temp_dir.clone()));
-
-        let mod_time_after = fs::metadata(&temp_dir).unwrap().modified().unwrap();
-        let mut new_dir_mod_times = HashMap::new();
-        new_dir_mod_times.insert(temp_dir.clone(), mod_time_after);
-        let cache_updated = AppCache {
-            apps: vec![],
-            dir_mod_times: new_dir_mod_times,
-        };
-        assert!(!is_stale_mock(&cache_updated, temp_dir.clone()));
-
-        let cache_missing_entry = AppCache {
-            apps: vec![],
-            dir_mod_times: HashMap::new(),
-        };
-        assert!(is_stale_mock(&cache_missing_entry, temp_dir.clone()));
-
-        fs::remove_dir_all(temp_dir).unwrap();
+        let path = dir.join("apps.bincode");
+        let root = dir.join("applications");
+        fs::create_dir(&root).unwrap();
+        let entry = root.join("test.desktop");
+        let body = "[Desktop Entry]\nType=Application\nName=Before\nExec=/bin/true\n";
+        fs::write(&entry, body).unwrap();
+        let roots = [root];
+        assert_eq!(AppCache::load(&path, &roots, false)[0].name, "Before");
+        fs::write(&entry, body.replace("Before", "After")).unwrap();
+        assert_eq!(AppCache::load(&path, &roots, true)[0].name, "After");
+        fs::remove_dir_all(dir).unwrap();
     }
 }

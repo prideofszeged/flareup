@@ -53,7 +53,6 @@ use script_commands::ScriptCommandManager;
 use selection::get_text;
 use snippets::engine::ExpansionEngine;
 use snippets::manager::SnippetManager;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -80,24 +79,19 @@ fn get_installed_apps(app: tauri::AppHandle) -> Vec<App> {
 }
 
 #[tauri::command]
-fn launch_app(exec: String) -> Result<(), String> {
-    let exec_parts: Vec<&str> = exec.split_whitespace().collect();
-    if exec_parts.is_empty() {
-        return Err("Empty exec command".to_string());
-    }
+async fn refresh_apps(app: tauri::AppHandle) -> Result<Vec<App>, String> {
+    tokio::task::spawn_blocking(move || {
+        AppCache::refresh_and_get_apps(&app).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
-    let mut command = Command::new(exec_parts[0]);
-    for arg in &exec_parts[1..] {
-        if !arg.starts_with('%') {
-            command.arg(arg);
-        }
-    }
-
-    command
-        .spawn()
-        .map_err(|e| format!("Failed to launch app: {}", e))?;
-
-    Ok(())
+#[tauri::command]
+async fn launch_app(id: String, target: Option<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || desktop::DesktopFileManager::launch(&id, target.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -673,6 +667,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_installed_apps,
+            refresh_apps,
             launch_app,
             get_selected_text,
             show_hud,

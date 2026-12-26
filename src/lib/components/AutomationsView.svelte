@@ -2,6 +2,8 @@
 	import { onMount, tick } from 'svelte';
 	import { listen } from '@tauri-apps/api/event';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
+	import { appsStore } from '$lib/apps.svelte';
+	import { appLabel } from '$lib/app-identity';
 	import { settingsStore } from '$lib/settings.svelte';
 	import {
 		automationsStore,
@@ -1355,8 +1357,18 @@
 									<input
 										class="border-border bg-background col-span-2 rounded border px-2 py-1 text-xs"
 										bind:value={action.target}
-										placeholder="Target"
+										placeholder={action.targetType === 'app'
+											? 'Choose an app or enter an executable'
+											: 'Target'}
+										list={action.targetType === 'app' ? `app-targets-${index}` : undefined}
 									/>
+									{#if action.targetType === 'app'}
+										<datalist id={`app-targets-${index}`}>
+											{#each appsStore.apps as app (app.id)}
+												<option value={app.id}>{appLabel(app)}</option>
+											{/each}
+										</datalist>
+									{/if}
 									<div class="col-span-2 mt-[-4px] flex flex-wrap gap-1">
 										{#each quickVariableTokens as token (token)}
 											<button

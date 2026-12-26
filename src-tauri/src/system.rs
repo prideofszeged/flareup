@@ -99,8 +99,8 @@ pub fn get_applications(
             .into_iter()
             .map(|app| Application {
                 name: app.name,
-                path: app.exec.unwrap_or_default(),
-                bundle_id: None,
+                path: app.exec,
+                bundle_id: Some(app.id),
             })
             .collect())
     }

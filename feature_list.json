@@ -41,7 +41,7 @@
 			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "PR #7 added Snap and system Flatpak export roots. The prior cache omitted Firefox. A real installed launch, cache migration and error feedback remain open. See implementation plan sections 0 and 1."
+			"evidence": "PR #7 is installed and the upgraded cache includes Firefox Snap. PR #8 uses desktop IDs, GIO, a versioned cache and in-palette retry. Real Firefox focus and desktop regression checks remain open."
 		},
 		{
 			"id": "feat-006",
@@ -89,7 +89,7 @@
 			"description": "Evaluate warm Rust and Swift caches, parallel lint and verified fast Debian builds while preserving all tests.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "Benchmarked 2407f69a. Native checks and development Debian builds share a validated Swift cache. Rust cache keys stay separate. See docs/BUILD_PERFORMANCE.md."
+			"evidence": "PR #8 shares a checksummed Swift cache between tests and development packaging. The first native run saved the cache and passed all 124 baseline tests. See docs/BUILD_PERFORMANCE.md."
 		}
 	],
 	"shipped": [

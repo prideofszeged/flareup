@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
-	import { onMount } from 'svelte';
+	import { appsStore } from '$lib/apps.svelte';
+	import { appLabel } from '$lib/app-identity';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
@@ -12,12 +12,6 @@
 	import Header from './layout/Header.svelte';
 	import ActionBar from './nodes/shared/ActionBar.svelte';
 	import quicklinkIcon from '$lib/assets/quicklinks-package-1616x16@2x.png?inline';
-
-	type AppInfo = {
-		name: string;
-		exec: string;
-		icon_path?: string;
-	};
 
 	type Props = {
 		quicklink?: Quicklink;
@@ -32,16 +26,9 @@
 	let application = $state(quicklink?.application ?? 'Default');
 	let icon = $state(quicklink?.icon ?? 'link-16');
 
-	let applications = $state<AppInfo[]>([]);
+	const applications = $derived(appsStore.rawApps);
+	const selectedId = $derived(appsStore.resolveId(application));
 	let error = $state('');
-
-	onMount(async () => {
-		try {
-			applications = (await invoke('get_installed_apps')) as AppInfo[];
-		} catch (e) {
-			console.error('Failed to fetch installed apps:', e);
-		}
-	});
 
 	async function handleSave() {
 		if (!name.trim()) {
@@ -57,7 +44,7 @@
 		const data = {
 			name: name.trim(),
 			link: link.trim(),
-			application: application === 'Default' ? undefined : application,
+			application: application === 'Default' ? undefined : selectedId,
 			icon: icon.trim() === 'link-16' || icon.trim() === '' ? undefined : icon.trim()
 		};
 
@@ -108,15 +95,23 @@
 
 				<div class="grid grid-cols-[120px_1fr] items-center gap-4">
 					<label for="open-with" class="text-right text-sm text-gray-400">Open With</label>
-					<Select.Root bind:value={application} type="single">
+					<Select.Root
+						value={selectedId}
+						onValueChange={(value) => (application = value)}
+						type="single"
+					>
 						<Select.Trigger id="open-with" class="w-full">
-							{@const selectedApp = applications.find((a) => a.exec === application)}
-							{selectedApp?.name ?? 'Default'}
+							{@const selectedApp = applications.find((a) => a.id === selectedId)}
+							{selectedApp
+								? appLabel(selectedApp)
+								: application === 'Default'
+									? 'Default'
+									: 'Choose an application again'}
 						</Select.Trigger>
 						<Select.Content>
 							<Select.Item value="Default">Default</Select.Item>
-							{#each applications as app (app.exec)}
-								<Select.Item value={app.exec}>{app.name}</Select.Item>
+							{#each applications as app (app.id)}
+								<Select.Item value={app.id}>{appLabel(app)}</Select.Item>
 							{/each}
 						</Select.Content>
 					</Select.Root>
