@@ -18,6 +18,7 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Updated `Package.swift` to derive bundled paths from its manifest location. `swift package dump-package` shows the intended paths. A clean local Swift release build passed from the package directory and with `--package-path` from `src-tauri`. The workflow now installs Swift 6.1.2, copies its own runtime libraries, and pins the native job to Ubuntu 24.04 because `setup-swift@v2` does not support the current Ubuntu 26.04 `ubuntu-latest` runner. This change still needs a fresh CI result.
 - Local Rust tests remain unverified: the writable offline Cargo registry lacks `aho-corasick v1.1.3`. Manual Firefox launch and GNOME Wayland smoke tests have not run.
 - Native CI subsequently reached Cargo and failed in locked `wl-clipboard-rs 0.8.1` under Rust 1.101. Rust 1.100 changed never-type fallback for older editions, which breaks this crate's inferred `collect()` type. CI now pins Rust 1.99.0 pending a dependency upgrade and a fresh test result.
+- With Rust 1.99, CI compiled dependencies but Tauri's build script required `binaries/app-x86_64-unknown-linux-gnu`, which a fresh checkout lacks. The native job now installs workspace Node dependencies and builds the actual Node sidecar before `cargo test`. This step still needs CI verification; local sidecar build was unavailable because the sidecar workspace dependencies were not installed in this restricted checkout.
 
 ## Next gates
 
