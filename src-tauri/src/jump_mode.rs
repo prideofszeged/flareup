@@ -83,7 +83,10 @@ pub fn execute_fd_search(
         return Err("fd command not found. Please install fd-find.".to_string());
     }
 
-    let search_dir = match search_path { Some(p) => p.to_string(), None => std::env::var("HOME").unwrap_or_else(|_| "/".to_string()) };
+    let search_dir = match search_path {
+        Some(p) => p.to_string(),
+        None => std::env::var("HOME").unwrap_or_else(|_| "/".to_string()),
+    };
 
     debug!(
         "Executing fd search: query='{}', path='{}'",

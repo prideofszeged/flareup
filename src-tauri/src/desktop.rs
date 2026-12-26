@@ -12,15 +12,42 @@ pub struct DesktopFileManager;
 
 impl DesktopFileManager {
     pub fn get_app_directories() -> Vec<PathBuf> {
-        let mut app_dirs = vec![
-            PathBuf::from("/usr/share/applications"),
-            PathBuf::from("/usr/local/share/applications"),
-        ];
+        let home = env::var("HOME").ok();
+        let data_home = env::var("XDG_DATA_HOME").ok();
+        let data_dirs = env::var("XDG_DATA_DIRS").ok();
+        Self::app_directories(home.as_deref(), data_home.as_deref(), data_dirs.as_deref())
+    }
 
-        if let Ok(home_dir) = env::var("HOME") {
-            app_dirs.push(PathBuf::from(home_dir).join(".local/share/applications"));
+    fn app_directories(
+        home: Option<&str>,
+        data_home: Option<&str>,
+        data_dirs: Option<&str>,
+    ) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if let Some(data_home) = data_home.filter(|path| !path.is_empty()) {
+            dirs.push(PathBuf::from(data_home).join("applications"));
+        } else if let Some(home) = home {
+            dirs.push(PathBuf::from(home).join(".local/share/applications"));
         }
-        app_dirs
+
+        for data_dir in data_dirs
+            .unwrap_or("/usr/local/share:/usr/share")
+            .split(':')
+        {
+            if !data_dir.is_empty() {
+                dirs.push(PathBuf::from(data_dir).join("applications"));
+            }
+        }
+        // Some desktop sessions omit Snap's export directory from XDG_DATA_DIRS.
+        dirs.push(PathBuf::from("/var/lib/snapd/desktop/applications"));
+        dirs.push(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+        dirs.push(PathBuf::from("/usr/local/share/applications"));
+        dirs.push(PathBuf::from("/usr/share/applications"));
+
+        let mut seen = HashSet::new();
+        dirs.into_iter()
+            .filter(|dir| seen.insert(dir.clone()))
+            .collect()
     }
 
     pub fn find_desktop_files(path: &Path) -> Vec<PathBuf> {
@@ -178,5 +205,31 @@ impl DesktopFileManager {
                     .map(|mod_time| (dir, mod_time))
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovers_snap_and_xdg_application_dirs() {
+        let dirs = DesktopFileManager::app_directories(
+            Some("/home/test"),
+            None,
+            Some("/usr/share:/var/lib/snapd/desktop:/opt/flatpak/share"),
+        );
+        assert_eq!(
+            dirs[0],
+            PathBuf::from("/home/test/.local/share/applications")
+        );
+        assert!(dirs.contains(&PathBuf::from("/var/lib/snapd/desktop/applications")));
+        assert!(dirs.contains(&PathBuf::from("/opt/flatpak/share/applications")));
+        assert_eq!(
+            dirs.iter()
+                .filter(|path| path.to_string_lossy().contains("snapd"))
+                .count(),
+            1
+        );
     }
 }

@@ -118,21 +118,19 @@
 	}
 
 	// Highlight matching characters in path
-	function highlightMatch(path: string, query: string): string {
-		if (!query) return path;
-
-		const queryChars = query.toLowerCase().split('');
-		const pathLower = path.toLowerCase();
-		let result = '';
+	function highlightMatch(path: string, query: string): { char: string; highlighted: boolean }[] {
+		const queryChars = Array.from(query.toLowerCase());
+		const pathChars = Array.from(path);
+		const result = [];
 		let queryIndex = 0;
 
-		for (let i = 0; i < path.length; i++) {
-			if (queryIndex < queryChars.length && pathLower[i] === queryChars[queryIndex]) {
-				result += `<span class="highlight">${path[i]}</span>`;
+		for (const char of pathChars) {
+			const highlighted =
+				queryIndex < queryChars.length && char.toLowerCase() === queryChars[queryIndex];
+			if (highlighted) {
 				queryIndex++;
-			} else {
-				result += path[i];
 			}
+			result.push({ char, highlighted });
 		}
 
 		return result;
@@ -178,7 +176,7 @@
 			</div>
 		{:else}
 			<div class="results-list">
-				{#each results as result, index}
+				{#each results as result, index (result)}
 					<button
 						class="result-item {index === selectedIndex ? 'selected' : ''}"
 						onclick={() => openFile(result)}
@@ -188,7 +186,10 @@
 					>
 						<span class="file-icon">📄</span>
 						<span class="file-path">
-							{@html highlightMatch(result, searchQuery)}
+							{#each highlightMatch(result, searchQuery) as segment, charIndex (charIndex)}
+								{#if segment.highlighted}<span class="highlight">{segment.char}</span
+									>{:else}{segment.char}{/if}
+							{/each}
 						</span>
 					</button>
 				{/each}

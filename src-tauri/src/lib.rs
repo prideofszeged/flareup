@@ -5,6 +5,7 @@ mod ai_tools; // AI function calling tools
 mod aliases;
 mod app;
 mod auto_start;
+mod automation;
 mod browser_extension;
 mod cache;
 mod cli_substitutes;
@@ -43,6 +44,7 @@ use crate::snippets::input_manager::{EvdevInputManager, InputManager, RdevInputM
 use crate::{app::App, cache::AppCache};
 use ai::AiUsageManager;
 use aliases::AliasManager;
+use automation::manager::AutomationManager;
 use browser_extension::WsState;
 use floating_notes::FloatingNotesManager;
 use frecency::FrecencyManager;
@@ -105,10 +107,18 @@ fn get_selected_text() -> String {
 
 #[tauri::command]
 async fn show_hud(app: tauri::AppHandle, title: String) -> Result<(), String> {
-    let hud_window = match app.get_webview_window("hud") {
-        Some(window) => window,
-        None => {
-            tauri::WebviewWindowBuilder::new(&app, "hud", tauri::WebviewUrl::App("/hud".into()))
+    let app_for_ui = app.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    app.run_on_main_thread(move || {
+        let result: Result<(), String> = (|| {
+            let hud_window = match app_for_ui.get_webview_window("hud") {
+                Some(window) => window,
+                None => tauri::WebviewWindowBuilder::new(
+                    &app_for_ui,
+                    "hud",
+                    tauri::WebviewUrl::App("/hud".into()),
+                )
                 .decorations(false)
                 .transparent(true)
                 .always_on_top(true)
@@ -118,23 +128,34 @@ async fn show_hud(app: tauri::AppHandle, title: String) -> Result<(), String> {
                 .max_inner_size(300.0, 80.0)
                 .inner_size(300.0, 80.0)
                 .build()
-                .map_err(|e| e.to_string())?
-        }
-    };
+                .map_err(|e| e.to_string())?,
+            };
 
-    let window_clone = hud_window.clone();
-    window_clone.show().map_err(|e| e.to_string())?;
-    window_clone
-        .emit("hud-message", &title)
-        .map_err(|e| e.to_string())?;
-    window_clone
-        .set_ignore_cursor_events(true)
-        .map_err(|e| e.to_string())?;
-    window_clone.set_focus().map_err(|e| e.to_string())?;
+            hud_window.show().map_err(|e| e.to_string())?;
+            hud_window
+                .emit("hud-message", &title)
+                .map_err(|e| e.to_string())?;
+            hud_window
+                .set_ignore_cursor_events(true)
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        })();
+        let _ = tx.send(result);
+    })
+    .map_err(|e| format!("Failed to schedule HUD display on main thread: {}", e))?;
 
+    rx.recv()
+        .map_err(|e| format!("Failed to receive HUD display result: {}", e))??;
+
+    let app_for_hide = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        let _ = window_clone.hide();
+        let app_for_hide_clone = app_for_hide.clone();
+        let _ = app_for_hide.run_on_main_thread(move || {
+            if let Some(window) = app_for_hide_clone.get_webview_window("hud") {
+                let _ = window.hide();
+            }
+        });
     });
 
     Ok(())
@@ -750,10 +771,6 @@ pub fn run() {
             ai::get_conversation,
             ai::update_conversation,
             ai::delete_conversation,
-            ai_presets::list_ai_presets,
-            ai_presets::create_ai_preset,
-            ai_presets::update_ai_preset,
-            ai_presets::delete_ai_preset,
             aliases::get_aliases,
             aliases::set_alias,
             aliases::remove_alias,
@@ -823,7 +840,22 @@ pub fn run() {
             process_management::port_list_open,
             process_management::port_get_process,
             process_management::port_kill_process,
-            process_management::list_windows
+            process_management::list_windows,
+            // Automation
+            automation::commands::automation_list,
+            automation::commands::automation_get,
+            automation::commands::automation_create,
+            automation::commands::automation_update,
+            automation::commands::automation_delete,
+            automation::commands::automation_duplicate,
+            automation::commands::automation_set_enabled,
+            automation::commands::automation_run_now,
+            automation::commands::automation_cancel_run,
+            automation::commands::automation_get_runs,
+            automation::commands::automation_get_run,
+            automation::commands::automation_export,
+            automation::commands::automation_import,
+            automation::commands::automation_validate,
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -875,6 +907,36 @@ pub fn run() {
 
             app.manage(hotkey_manager);
 
+            // Initialize automation manager (after HotkeyManager state is available)
+            {
+                let db_path = app
+                    .handle()
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                    .join("automations.sqlite");
+                let db_path_str = db_path.to_string_lossy().to_string();
+                match AutomationManager::new(app.handle().clone(), &db_path_str) {
+                    Ok(mgr) => {
+                        app.manage(mgr);
+                        if let Err(e) = app
+                            .state::<AutomationManager>()
+                            .initialize_enabled_triggers()
+                        {
+                            tracing::error!(error = %e, "Failed to restore enabled automations");
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "Failed to initialize AutomationManager");
+                        return Err(std::io::Error::other(format!(
+                            "Failed to initialize AutomationManager: {}",
+                            e
+                        ))
+                        .into());
+                    }
+                }
+            }
+
             setup_background_refresh(app.handle().clone());
             if let Err(e) = setup_global_shortcut(app) {
                 tracing::error!(error = %e, "Failed to set up global shortcut");
@@ -883,7 +945,8 @@ pub fn run() {
 
             match app.path().resource_dir() {
                 Ok(resource_dir) => {
-                    let soulver_core_path = resource_dir.join("SoulverWrapper/Vendor/SoulverCore-linux");
+                    let soulver_core_path =
+                        resource_dir.join("SoulverWrapper/Vendor/SoulverCore-linux");
                     let soulver_core_path_str = soulver_core_path.to_string_lossy().to_string();
                     soulver::initialize(&soulver_core_path_str);
                 }
@@ -896,11 +959,15 @@ pub fn run() {
             let show_i = MenuItem::with_id(app.handle(), "show", "Show Flare", true, None::<&str>)?;
             let menu = Menu::with_items(app.handle(), &[&show_i, &quit_i])?;
 
-            let mut tray_builder = TrayIconBuilder::new().menu(&menu).show_menu_on_left_click(false);
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(false);
             if let Some(icon) = app.default_window_icon() {
                 tray_builder = tray_builder.icon(icon.clone());
             } else {
-                tracing::warn!("Default window icon is missing; tray icon will use platform default");
+                tracing::warn!(
+                    "Default window icon is missing; tray icon will use platform default"
+                );
             }
 
             let _tray = tray_builder

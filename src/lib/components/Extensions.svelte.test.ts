@@ -141,9 +141,10 @@ const mockDetailed = createMockExtension('1', 'Featured Extension', 'Featured');
 describe('Extensions.svelte', () => {
 	const onBack = vi.fn();
 	const onInstall = vi.fn();
-	const user = userEvent.setup();
+	let user: ReturnType<typeof userEvent.setup>;
 
 	beforeEach(() => {
+		user = userEvent.setup();
 		cleanup();
 		vi.clearAllMocks();
 		extensionsStore._reset();
@@ -272,6 +273,7 @@ describe('Extensions.svelte', () => {
 		it('should view source code via action menu', async () => {
 			render(Extensions, { onBack, onInstall });
 			const menuTrigger = await screen.findByTestId('action-menu-trigger');
+			await waitFor(() => expect(getComputedStyle(menuTrigger).pointerEvents).not.toBe('none'));
 			await user.click(menuTrigger);
 
 			const sourceButton = await screen.findByText('View Source Code');

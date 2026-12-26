@@ -46,7 +46,8 @@ impl AppCache {
                 let cached_mod_time = self.dir_mod_times.get(&dir);
 
                 match (current_mod_time, cached_mod_time) {
-                    (Some(current), Some(cached)) => current > *cached,
+                    (Some(current), Some(cached)) => current != *cached,
+                    (None, None) => false,
                     _ => true,
                 }
             })

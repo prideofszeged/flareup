@@ -146,7 +146,7 @@
 							</button>
 						{:else}
 							<span
-								class="bg-emerald-500/20 text-emerald-400 border-emerald-500/50 rounded border px-2 py-1 font-mono text-sm font-medium"
+								class="rounded border border-emerald-500/50 bg-emerald-500/20 px-2 py-1 font-mono text-sm font-medium text-emerald-400"
 							>
 								{entry.alias}
 							</span>

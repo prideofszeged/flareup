@@ -5,6 +5,7 @@ MCP (Model Context Protocol) server for Flareup - enables AI assistants like Cla
 ## What is This?
 
 This MCP server exposes Flareup's internal state through 13 tools that AI assistants can use to:
+
 - Check if Flareup is running
 - List installed apps, plugins, snippets, quicklinks
 - Query usage statistics (frecency data)
@@ -31,14 +32,14 @@ Add to your Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`
 
 ```json
 {
-  "mcpServers": {
-    "flareup": {
-      "command": "npx",
-      "args": ["tsx", "packages/mcp-server/src/index.ts"],
-      "cwd": "/path/to/flareup",
-      "env": {}
-    }
-  }
+	"mcpServers": {
+		"flareup": {
+			"command": "npx",
+			"args": ["tsx", "packages/mcp-server/src/index.ts"],
+			"cwd": "/path/to/flareup",
+			"env": {}
+		}
+	}
 }
 ```
 
@@ -51,21 +52,21 @@ Add to your Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`
 
 ## Available Tools
 
-| Tool | Description |
-|------|-------------|
-| `flareup_health` | Check Flareup status and version |
-| `flareup_list_apps` | List all installed applications (192 apps) |
-| `flareup_list_plugins` | List discovered plugins/extensions (57 plugins) |
-| `flareup_list_snippets` | List text expansion snippets |
-| `flareup_list_quicklinks` | List URL/file shortcuts |
-| `flareup_get_frecency` | Get usage frequency data |
-| `flareup_get_aliases` | Get command aliases |
-| `flareup_get_settings` | Get application settings |
-| `flareup_get_ai_settings` | Get AI configuration |
-| `flareup_get_logs` | Get recent logs (with filtering) |
-| `flareup_clear_logs` | Clear the log buffer |
-| `flareup_get_log_config` | Get log configuration |
-| `flareup_set_log_level` | Set minimum log capture level |
+| Tool                      | Description                                     |
+| ------------------------- | ----------------------------------------------- |
+| `flareup_health`          | Check Flareup status and version                |
+| `flareup_list_apps`       | List all installed applications (192 apps)      |
+| `flareup_list_plugins`    | List discovered plugins/extensions (57 plugins) |
+| `flareup_list_snippets`   | List text expansion snippets                    |
+| `flareup_list_quicklinks` | List URL/file shortcuts                         |
+| `flareup_get_frecency`    | Get usage frequency data                        |
+| `flareup_get_aliases`     | Get command aliases                             |
+| `flareup_get_settings`    | Get application settings                        |
+| `flareup_get_ai_settings` | Get AI configuration                            |
+| `flareup_get_logs`        | Get recent logs (with filtering)                |
+| `flareup_clear_logs`      | Clear the log buffer                            |
+| `flareup_get_log_config`  | Get log configuration                           |
+| `flareup_set_log_level`   | Set minimum log capture level                   |
 
 ## Architecture
 
@@ -99,6 +100,7 @@ Once connected to an MCP client, you can ask:
 ### Adding a New Tool
 
 1. **Define the tool** in `TOOLS` array:
+
 ```typescript
 {
     name: 'flareup_my_tool',
@@ -114,6 +116,7 @@ Once connected to an MCP client, you can ask:
 ```
 
 2. **Add client method** in `client.ts`:
+
 ```typescript
 async getMyData(): Promise<ApiResponse<MyData>> {
     return this.fetch<MyData>('/my-endpoint');
@@ -121,6 +124,7 @@ async getMyData(): Promise<ApiResponse<MyData>> {
 ```
 
 3. **Add handler** in `executeTool()`:
+
 ```typescript
 case 'flareup_my_tool': {
     const result = await flareupClient.getMyData();
@@ -140,6 +144,7 @@ case 'flareup_my_tool': {
 See `.agent/workflows/mcp-driven-development.md` for the complete workflow.
 
 Short version:
+
 ```bash
 just mcp-new-feature <feature_name>
 # Follow the generated checklist

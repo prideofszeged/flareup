@@ -9,6 +9,7 @@
 	import AppearanceSettings from './settings/AppearanceSettings.svelte';
 	import AdvancedSettings from './settings/AdvancedSettings.svelte';
 	import AboutSettings from './settings/AboutSettings.svelte';
+	import AutomationSettings from './settings/AutomationSettings.svelte';
 	import { settingsStore } from '$lib/settings.svelte';
 	import { onMount } from 'svelte';
 
@@ -86,6 +87,7 @@
 			<Tabs.Trigger value="extensions">Extensions</Tabs.Trigger>
 			<Tabs.Trigger value="hotkeys">Hotkeys</Tabs.Trigger>
 			<Tabs.Trigger value="aliases">Aliases</Tabs.Trigger>
+			<Tabs.Trigger value="automations">Automations</Tabs.Trigger>
 			<Tabs.Trigger value="ai">AI</Tabs.Trigger>
 			<Tabs.Trigger value="advanced">Advanced</Tabs.Trigger>
 			<Tabs.Trigger value="about">About</Tabs.Trigger>
@@ -116,6 +118,10 @@
 
 		<Tabs.Content value="aliases" class="h-full overflow-y-auto">
 			<AliasesSettings />
+		</Tabs.Content>
+
+		<Tabs.Content value="automations" class="h-full overflow-y-auto">
+			<AutomationSettings />
 		</Tabs.Content>
 
 		<Tabs.Content value="ai" class="h-full">

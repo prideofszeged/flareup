@@ -31,6 +31,9 @@ export type ViewState =
 	| 'file-search'
 	| 'ai-chat'
 	| 'downloads'
+	| 'automations'
+	| 'automation-detail'
+	| 'automation-run-detail'
 	| 'quick-ai'
 	| 'jump-mode'
 	| 'process-manager'
@@ -52,6 +55,8 @@ class ViewManager {
 	commandToConfirm = $state<PluginInfo | null>(null);
 	pluginToSelectInSettings = $state<string | undefined>(undefined);
 	extensionToSelect = $state<Extension | null>(null);
+	selectedAutomationId = $state<string | null>(null);
+	selectedAutomationRunId = $state<string | null>(null);
 
 	oauthState: OauthState = $state(null);
 	oauthStatus: 'initial' | 'authorizing' | 'success' | 'error' = $state('initial');
@@ -121,6 +126,26 @@ class ViewManager {
 		this.currentView = 'downloads';
 	};
 
+	showAutomations = () => {
+		this.currentView = 'automations';
+		this.selectedAutomationId = null;
+		this.selectedAutomationRunId = null;
+	};
+
+	showAutomationDetail = (id: string) => {
+		this.selectedAutomationId = id;
+		this.selectedAutomationRunId = null;
+		this.currentView = 'automation-detail';
+	};
+
+	showAutomationRun = (runId: string, automationId?: string) => {
+		if (automationId) {
+			this.selectedAutomationId = automationId;
+		}
+		this.selectedAutomationRunId = runId;
+		this.currentView = 'automation-run-detail';
+	};
+
 	showProcessManager = () => {
 		this.currentView = 'process-manager';
 	};
@@ -142,6 +167,18 @@ class ViewManager {
 	};
 
 	runPlugin = async (plugin: PluginInfo) => {
+		if (plugin.pluginPath.startsWith('automation:run:')) {
+			const id = plugin.pluginPath.slice('automation:run:'.length);
+			try {
+				await invoke('automation_run_now', { id, input: null });
+				await invoke('show_hud', { title: `Running: ${plugin.title}` });
+			} catch (error) {
+				console.error('[ERROR] Automation run failed:', error);
+				await invoke('show_hud', { title: `Failed: ${plugin.title}` });
+			}
+			return;
+		}
+
 		switch (plugin.pluginPath) {
 			case 'builtin:store':
 				this.showExtensions();
@@ -172,6 +209,9 @@ class ViewManager {
 				return;
 			case 'builtin:downloads':
 				this.showDownloads();
+				return;
+			case 'builtin:automations':
+				this.showAutomations();
 				return;
 			case 'builtin:process-manager':
 				this.showProcessManager();
@@ -388,16 +428,16 @@ class ViewManager {
 							console.error('Command from deeplink not found:', url);
 						}
 					}
-					} else if (urlObj.host === 'snippets' && urlObj.pathname === '/import') {
-						const snippetParams = urlObj.searchParams.getAll('snippet');
-						const snippets = snippetParams
-							.map((param) => {
-								try {
-									return JSON.parse(param);
-								} catch (e) {
-									console.error('Failed to parse snippet JSON:', e);
-									return null;
-								}
+				} else if (urlObj.host === 'snippets' && urlObj.pathname === '/import') {
+					const snippetParams = urlObj.searchParams.getAll('snippet');
+					const snippets = snippetParams
+						.map((param) => {
+							try {
+								return JSON.parse(param);
+							} catch (e) {
+								console.error('Failed to parse snippet JSON:', e);
+								return null;
+							}
 						})
 						.filter((s): s is object => s !== null);
 

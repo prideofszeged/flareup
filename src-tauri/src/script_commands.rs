@@ -1,3 +1,4 @@
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -7,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State};
-use notify::{Watcher, RecursiveMode, RecommendedWatcher};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -82,14 +82,15 @@ impl ScriptCommandManager {
         let scripts_clone = manager.scripts.clone();
         let dir_clone = scripts_dir.clone();
 
-        let watcher_result = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
-            if let Ok(event) = res {
-                if event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove() {
-                    // Simple re-scan for now
-                    Self::scan_directory_static(&dir_clone, &scripts_clone);
+        let watcher_result =
+            notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+                if let Ok(event) = res {
+                    if event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove() {
+                        // Simple re-scan for now
+                        Self::scan_directory_static(&dir_clone, &scripts_clone);
+                    }
                 }
-            }
-        });
+            });
 
         let mut final_manager = manager;
         if let Ok(mut watcher) = watcher_result {
@@ -106,7 +107,10 @@ impl ScriptCommandManager {
         Self::scan_directory_static(&self.scripts_dir, &self.scripts);
     }
 
-    fn scan_directory_static(dir: &Path, scripts_store: &Arc<Mutex<HashMap<String, ScriptCommand>>>) {
+    fn scan_directory_static(
+        dir: &Path,
+        scripts_store: &Arc<Mutex<HashMap<String, ScriptCommand>>>,
+    ) {
         let mut new_scripts = HashMap::new();
 
         if let Ok(entries) = fs::read_dir(dir) {
@@ -160,12 +164,14 @@ impl ScriptCommandManager {
                 match key {
                     "schemaVersion" => schema_version = value.parse().unwrap_or(1),
                     "title" => title = Some(value.to_string()),
-                    "mode" => mode = match value {
-                        "fullOutput" => ScriptMode::FullOutput,
-                        "silent" => ScriptMode::Silent,
-                        "inline" => ScriptMode::Inline,
-                        _ => ScriptMode::Compact,
-                    },
+                    "mode" => {
+                        mode = match value {
+                            "fullOutput" => ScriptMode::FullOutput,
+                            "silent" => ScriptMode::Silent,
+                            "inline" => ScriptMode::Inline,
+                            _ => ScriptMode::Compact,
+                        }
+                    }
                     "packageName" => package_name = Some(value.to_string()),
                     "icon" => icon = Some(value.to_string()),
                     "author" | "authors" => authors = Some(value.to_string()),
@@ -184,10 +190,23 @@ impl ScriptCommandManager {
                 // let _index = caps.get(1)?.as_str(); // We just push in order for now
                 let json_str = caps.get(2)?.as_str();
                 if let Ok(arg_val) = serde_json::from_str::<serde_json::Value>(json_str) {
-                    let name = arg_val.get("name").and_then(|v| v.as_str()).unwrap_or("Argument").to_string();
-                    let placeholder = arg_val.get("placeholder").and_then(|v| v.as_str()).map(|s| s.to_string());
-                    let optional = arg_val.get("optional").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let percent_encoded = arg_val.get("percentEncoded").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let name = arg_val
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Argument")
+                        .to_string();
+                    let placeholder = arg_val
+                        .get("placeholder")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    let optional = arg_val
+                        .get("optional")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let percent_encoded = arg_val
+                        .get("percentEncoded")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
 
                     arguments.push(ScriptArgument {
                         name,
@@ -231,7 +250,11 @@ pub fn get_script_commands(manager: State<ScriptCommandManager>) -> Vec<ScriptCo
 }
 
 #[tauri::command]
-pub fn run_script_command(app: AppHandle, command_path: String, args: Vec<String>) -> Result<String, String> {
+pub fn run_script_command(
+    app: AppHandle,
+    command_path: String,
+    args: Vec<String>,
+) -> Result<String, String> {
     // Validate that the command path is inside the scripts directory
     let data_dir = app
         .path()

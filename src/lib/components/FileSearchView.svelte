@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-import { tick } from 'svelte';
+	import { tick } from 'svelte';
 	import { Loader2, Folder, File } from '@lucide/svelte';
 	import ListItemBase from './nodes/shared/ListItemBase.svelte';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';

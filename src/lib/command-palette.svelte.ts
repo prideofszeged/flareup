@@ -102,6 +102,8 @@ export function useCommandPaletteItems({
 				'data.title',
 				'data.pluginTitle',
 				'data.description',
+				'data.triggerAlias',
+				'data.triggerSummary',
 				'data.name',
 				'data.comment',
 				'data.link',
@@ -169,6 +171,7 @@ export function useCommandPaletteItems({
 	const displayItems = $derived.by(() => {
 		let items: (UnifiedItem & { fuseScore?: number; alias?: string })[] = [];
 		const term = searchText();
+		const termLower = term.trim().toLowerCase();
 		const aliases =
 			aliasesStore.aliases && typeof aliasesStore.aliases === 'object' ? aliasesStore.aliases : {};
 
@@ -187,7 +190,6 @@ export function useCommandPaletteItems({
 			}));
 
 			// Check if search term matches an alias exactly or partially
-			const termLower = term.trim().toLowerCase();
 			const aliasMatch = Object.entries(aliases).find(
 				([alias]) => alias.toLowerCase() === termLower || alias.toLowerCase().startsWith(termLower)
 			);
@@ -231,10 +233,18 @@ export function useCommandPaletteItems({
 				frecencyScore = (frecency.useCount * 1000) / Math.pow(ageInHours + 2, gravity);
 			}
 			const textScore = item.fuseScore !== undefined ? 1 - item.fuseScore * 100 : 0;
-			// Only add frecency/text score if not already boosted by alias match
-			if (item.score < 10000) {
-				item.score = frecencyScore + textScore;
+			const typedAlias = (
+				typeof item.data?.triggerAlias === 'string' ? item.data.triggerAlias.trim() : ''
+			).toLowerCase();
+			let typedTriggerScore = 0;
+			if (typedAlias && termLower) {
+				if (typedAlias === termLower) {
+					typedTriggerScore = 20000;
+				} else if (typedAlias.startsWith(termLower)) {
+					typedTriggerScore = 12000;
+				}
 			}
+			item.score = Math.max(item.score, frecencyScore + textScore, typedTriggerScore);
 		});
 
 		items.sort((a, b) => b.score - a.score);
@@ -317,7 +327,12 @@ export function useCommandPaletteActions({
 			}
 			case 'app': {
 				if (item.data.exec) {
-					invoke('launch_app', { exec: item.data.exec }).catch(console.error);
+					try {
+						await invoke('launch_app', { exec: item.data.exec });
+					} catch (error) {
+						console.error('Failed to launch app:', error);
+						break;
+					}
 					// Hide window after launching app so the launched app can receive focus
 					try {
 						await getCurrentWindow().hide();
@@ -372,6 +387,45 @@ export function useCommandPaletteActions({
 		viewManager.showSettings(item.data.pluginName);
 	}
 
+	function getAutomationIdFromSelected(): string | null {
+		const item = selectedItem();
+		if (item?.type !== 'plugin') return null;
+		const plugin = item.data as PluginInfo;
+		const prefix = 'automation:run:';
+		if (!plugin.pluginPath.startsWith(prefix)) return null;
+		return plugin.pluginPath.slice(prefix.length);
+	}
+
+	function handleEditAutomation() {
+		const automationId = getAutomationIdFromSelected();
+		if (!automationId) return;
+		viewManager.showAutomationDetail(automationId);
+	}
+
+	async function handleToggleAutomationEnabled() {
+		const item = selectedItem();
+		const automationId = getAutomationIdFromSelected();
+		if (!item || !automationId) return;
+		const enabled = Boolean(item.data?.enabled);
+		await invoke('automation_set_enabled', { id: automationId, enabled: !enabled });
+		await invoke('show_hud', {
+			title: `${!enabled ? 'Enabled' : 'Disabled'} automation`
+		});
+	}
+
+	async function handleDuplicateAutomation() {
+		const automationId = getAutomationIdFromSelected();
+		if (!automationId) return;
+		await invoke('automation_duplicate', { id: automationId });
+		await invoke('show_hud', { title: 'Automation duplicated' });
+	}
+
+	function handleViewAutomationRuns() {
+		const automationId = getAutomationIdFromSelected();
+		if (!automationId) return;
+		viewManager.showAutomationDetail(automationId);
+	}
+
 	function handleCopyAppName() {
 		const item = selectedItem();
 		if (item?.type !== 'app') return;
@@ -402,6 +456,10 @@ export function useCommandPaletteActions({
 		handleResetRanking,
 		handleCopyDeeplink,
 		handleConfigureCommand,
+		handleEditAutomation,
+		handleViewAutomationRuns,
+		handleToggleAutomationEnabled,
+		handleDuplicateAutomation,
 		handleCopyAppName,
 		handleCopyAppPath,
 		handleHideApp,

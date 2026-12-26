@@ -87,13 +87,11 @@
 			isInstalled: installed,
 			pluginListCount: uiStore.pluginList.length,
 			allPluginNames: uiStore.pluginList.map((p) => p.pluginName),
-			matchingPlugins: uiStore.pluginList
-				.filter(matchesExtension)
-				.map((p) => ({
-					pluginName: p.pluginName,
-					pluginTitle: p.pluginTitle,
-					pluginPath: p.pluginPath
-				}))
+			matchingPlugins: uiStore.pluginList.filter(matchesExtension).map((p) => ({
+				pluginName: p.pluginName,
+				pluginTitle: p.pluginTitle,
+				pluginPath: p.pluginPath
+			}))
 		});
 		return installed;
 	});

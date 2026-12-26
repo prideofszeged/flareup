@@ -80,7 +80,10 @@ pub async fn execute_power_command(command: PowerCommand) -> Result<(), String> 
                 Command::new("xflock4").output().await
             } else if de.contains("mate") {
                 tracing::info!("Using mate-screensaver-command for MATE lock");
-                Command::new("mate-screensaver-command").arg("-l").output().await
+                Command::new("mate-screensaver-command")
+                    .arg("-l")
+                    .output()
+                    .await
             } else {
                 // Fall back to loginctl for other DEs (GNOME, etc.)
                 tracing::info!("Using loginctl for lock (generic)");
@@ -315,14 +318,20 @@ pub async fn empty_trash() -> Result<usize, String> {
     }
 
     let mut count = 0;
-    let mut entries = tokio::fs::read_dir(&trash_path).await.map_err(|e| e.to_string())?;
+    let mut entries = tokio::fs::read_dir(&trash_path)
+        .await
+        .map_err(|e| e.to_string())?;
     while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
         let path = entry.path();
 
         if path.is_dir() {
-            tokio::fs::remove_dir_all(&path).await.map_err(|e| e.to_string())?;
+            tokio::fs::remove_dir_all(&path)
+                .await
+                .map_err(|e| e.to_string())?;
         } else {
-            tokio::fs::remove_file(&path).await.map_err(|e| e.to_string())?;
+            tokio::fs::remove_file(&path)
+                .await
+                .map_err(|e| e.to_string())?;
         }
         count += 1;
     }

@@ -32,8 +32,8 @@
 		}
 	}
 
-	function filterWindows() {
-		const query = searchQuery.toLowerCase();
+	function filterWindows(search = searchQuery) {
+		const query = search.toLowerCase();
 		if (!query) {
 			filteredWindows = windows;
 		} else {
@@ -82,8 +82,7 @@
 
 	// Filter when search changes
 	$effect(() => {
-		const _ = searchQuery; // track dependency
-		filterWindows();
+		filterWindows(searchQuery);
 	});
 
 	onMount(() => {
@@ -113,7 +112,7 @@
 		<div class="empty">No applications found</div>
 	{:else}
 		<div class="window-list" role="list">
-			{#each filteredWindows as window, idx}
+			{#each filteredWindows as window, idx (window.windowId)}
 				<div
 					class="window-item"
 					class:selected={idx === selectedIndex}

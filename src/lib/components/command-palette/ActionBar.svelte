@@ -11,6 +11,10 @@
 			handleResetRanking: () => Promise<void>;
 			handleCopyDeeplink: () => void;
 			handleConfigureCommand: () => void;
+			handleEditAutomation: () => void;
+			handleViewAutomationRuns: () => void;
+			handleToggleAutomationEnabled: () => Promise<void>;
+			handleDuplicateAutomation: () => Promise<void>;
 			handleCopyAppName: () => void;
 			handleCopyAppPath: () => void;
 			handleHideApp: () => Promise<void>;
@@ -52,6 +56,39 @@
 		}
 
 		if (selectedItem.type === 'plugin') {
+			const isAutomation =
+				typeof selectedItem.data?.pluginPath === 'string' &&
+				selectedItem.data.pluginPath.startsWith('automation:run:');
+			if (isAutomation) {
+				const enabled = Boolean(selectedItem.data?.enabled);
+				return [
+					{
+						title: 'Run Automation',
+						handler: barActions.handleEnter
+					},
+					{
+						title: 'Edit Automation',
+						handler: barActions.handleEditAutomation
+					},
+					{
+						title: 'View Run History',
+						handler: barActions.handleViewAutomationRuns
+					},
+					{
+						title: 'Duplicate Automation',
+						handler: barActions.handleDuplicateAutomation
+					},
+					{
+						title: enabled ? 'Disable Automation' : 'Enable Automation',
+						handler: barActions.handleToggleAutomationEnabled
+					},
+					{
+						title: selectedItem.alias ? `Change Alias (${selectedItem.alias})` : 'Assign Alias',
+						handler: handleAddAlias
+					}
+				];
+			}
+
 			return [
 				{
 					title: 'Open Command',

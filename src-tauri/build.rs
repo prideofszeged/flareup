@@ -103,9 +103,12 @@ fn emit_cli_version(repo_root: &Path) {
     let short_sha = git_output(repo_root, &["rev-parse", "--short=8", "HEAD"])
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "nogit".to_string());
-    let dirty = git_output(repo_root, &["status", "--porcelain", "--untracked-files=no"])
-        .map(|out| !out.is_empty())
-        .unwrap_or(false);
+    let dirty = git_output(
+        repo_root,
+        &["status", "--porcelain", "--untracked-files=no"],
+    )
+    .map(|out| !out.is_empty())
+    .unwrap_or(false);
     let build_id = if dirty {
         format!("g{short_sha}.dirty")
     } else {
@@ -149,7 +152,9 @@ fn main() {
     // Dev-time rpaths are intentionally embedded to support running binaries
     // directly from target/{debug,release} during local development.
     println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../../SoulverWrapper/.build/release");
-    println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../../SoulverWrapper/Vendor/SoulverCore-linux");
+    println!(
+        "cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../../SoulverWrapper/Vendor/SoulverCore-linux"
+    );
 
     tauri_build::build();
 }

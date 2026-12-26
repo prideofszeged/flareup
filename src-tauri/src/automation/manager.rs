@@ -1,0 +1,1605 @@
+use crate::aliases::AliasManager;
+use crate::automation::engine::{self, resolve_initial_context};
+use crate::automation::models::*;
+use crate::automation::{schedules, triggers};
+use crate::downloads;
+use crate::hotkey_manager;
+use crate::settings::{AppSettings, SettingsManager};
+use futures_util::future::{AbortHandle, Abortable};
+use rusqlite::{params, Connection};
+use selection::get_text;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, Manager};
+
+#[derive(Clone)]
+pub struct AutomationManager {
+    db: Arc<Mutex<Connection>>,
+    app_handle: tauri::AppHandle,
+    scheduled_tasks: Arc<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>>,
+    running_tasks: Arc<Mutex<HashMap<String, AbortHandle>>>,
+}
+
+impl AutomationManager {
+    pub fn new(
+        app_handle: tauri::AppHandle,
+        db_path: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        if let Some(parent) = std::path::Path::new(db_path).parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let conn = Connection::open(db_path)?;
+        Self::initialize_schema(&conn)?;
+
+        Ok(Self {
+            db: Arc::new(Mutex::new(conn)),
+            app_handle,
+            scheduled_tasks: Arc::new(Mutex::new(HashMap::new())),
+            running_tasks: Arc::new(Mutex::new(HashMap::new())),
+        })
+    }
+
+    pub fn initialize_enabled_triggers(&self) -> Result<(), String> {
+        self.prune_old_runs()?;
+        if !self.automation_settings().automation_engine_enabled {
+            tracing::info!(
+                target: "automation",
+                "Automation engine disabled; skipping trigger initialization"
+            );
+            return Ok(());
+        }
+        let enabled = self.enabled_automations()?;
+        tracing::info!(
+            target: "automation",
+            enabled_count = enabled.len(),
+            "Initializing enabled automations"
+        );
+        for automation in &enabled {
+            self.register_enabled_automation(automation)?;
+        }
+        Ok(())
+    }
+
+    fn db(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.db.lock().map_err(|e| format!("Mutex poisoned: {}", e))
+    }
+
+    fn initialize_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS automations (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT,
+                icon TEXT,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                trusted INTEGER NOT NULL DEFAULT 0,
+                trigger_type TEXT NOT NULL,
+                trigger_config_json TEXT NOT NULL,
+                actions_json TEXT NOT NULL,
+                variables_json TEXT NOT NULL DEFAULT '[]',
+                failure_policy TEXT NOT NULL DEFAULT 'stop',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_run_at TEXT,
+                last_run_status TEXT
+            )"#,
+            [],
+        )?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS automation_runs (
+                id TEXT PRIMARY KEY,
+                automation_id TEXT NOT NULL,
+                trigger_source TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                duration_ms INTEGER,
+                input_json TEXT,
+                error_message TEXT,
+                FOREIGN KEY (automation_id) REFERENCES automations(id) ON DELETE CASCADE
+            )"#,
+            [],
+        )?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS automation_run_steps (
+                id TEXT PRIMARY KEY,
+                run_id TEXT NOT NULL,
+                action_id TEXT NOT NULL,
+                action_index INTEGER NOT NULL,
+                action_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                finished_at TEXT,
+                duration_ms INTEGER,
+                stdout TEXT,
+                stderr TEXT,
+                result_json TEXT,
+                error_message TEXT,
+                FOREIGN KEY (run_id) REFERENCES automation_runs(id) ON DELETE CASCADE
+            )"#,
+            [],
+        )?;
+        conn.execute(
+            r#"CREATE TABLE IF NOT EXISTS automation_schedule_state (
+                automation_id TEXT PRIMARY KEY,
+                next_run_at TEXT NOT NULL,
+                last_checked_at TEXT
+            )"#,
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_automations_enabled ON automations(enabled)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_automations_trigger_type ON automations(trigger_type)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_automations_updated ON automations(updated_at DESC)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_automation_runs_automation ON automation_runs(automation_id, started_at DESC)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_automation_runs_status ON automation_runs(status)",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_automation(&self, input: &AutomationInput) -> Result<Automation, String> {
+        tracing::info!(
+            target: "automation",
+            name = %input.name,
+            enabled = input.enabled,
+            trusted = input.trusted,
+            "Creating automation"
+        );
+        self.ensure_valid_input(input)?;
+        self.ensure_trigger_conflicts(input, None)?;
+
+        let now_iso = chrono::Utc::now().to_rfc3339();
+        let id = uuid::Uuid::new_v4().to_string();
+
+        {
+            let conn = self.db()?;
+            conn.execute(
+                r#"INSERT INTO automations (
+                    id, name, description, icon, enabled, trusted, trigger_type, trigger_config_json,
+                    actions_json, variables_json, failure_policy, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"#,
+                params![
+                    id,
+                    input.name,
+                    input.description,
+                    input.icon,
+                    bool_to_sqlite(input.enabled),
+                    bool_to_sqlite(input.trusted),
+                    trigger_type_str(&input.trigger),
+                    serde_json::to_string(&input.trigger).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&input.actions).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&input.variables).map_err(|e| e.to_string())?,
+                    failure_policy_str(&input.failure_policy),
+                    now_iso,
+                    now_iso,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let automation = self.get_automation(&id)?;
+        if automation.enabled {
+            if let Err(error) = self.register_enabled_automation(&automation) {
+                let _ = self.delete_automation(&automation.id);
+                return Err(error);
+            }
+        }
+
+        tracing::info!(
+            target: "automation",
+            automation_id = %automation.id,
+            name = %automation.name,
+            "Automation created"
+        );
+
+        Ok(automation)
+    }
+
+    pub fn get_automation(&self, id: &str) -> Result<Automation, String> {
+        let conn = self.db()?;
+        conn.query_row(
+            r#"SELECT
+                   id, name, description, icon, enabled, trusted, trigger_config_json,
+                   actions_json, variables_json, failure_policy, created_at, updated_at,
+                   last_run_at, last_run_status
+               FROM automations
+               WHERE id = ?1"#,
+            params![id],
+            |row| {
+                let trigger_json: String = row.get(6)?;
+                let actions_json: String = row.get(7)?;
+                let variables_json: String = row.get(8)?;
+                let failure_policy: String = row.get(9)?;
+                let last_run_status: Option<String> = row.get(13)?;
+                Ok(Automation {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    icon: row.get(3)?,
+                    enabled: row.get::<_, i32>(4)? != 0,
+                    trusted: row.get::<_, i32>(5)? != 0,
+                    trigger: serde_json::from_str(&trigger_json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            6,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+                    actions: serde_json::from_str(&actions_json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+                    variables: serde_json::from_str(&variables_json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            8,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?,
+                    failure_policy: parse_failure_policy(&failure_policy),
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
+                    last_run_at: row.get(12)?,
+                    last_run_status: last_run_status.and_then(|value| parse_run_status(&value)),
+                })
+            },
+        )
+        .map_err(|e| format!("Automation '{}' not found: {}", id, e))
+    }
+
+    pub fn update_automation(
+        &self,
+        id: &str,
+        input: &AutomationInput,
+    ) -> Result<Automation, String> {
+        tracing::info!(
+            target: "automation",
+            automation_id = %id,
+            name = %input.name,
+            enabled = input.enabled,
+            "Updating automation"
+        );
+        self.ensure_valid_input(input)?;
+        self.ensure_trigger_conflicts(input, Some(id))?;
+
+        let previous = self.get_automation(id)?;
+        let now_iso = chrono::Utc::now().to_rfc3339();
+
+        if previous.enabled {
+            self.unregister_enabled_automation(&previous)?;
+        }
+
+        let update_result = (|| -> Result<Automation, String> {
+            let conn = self.db()?;
+            conn.execute(
+                r#"UPDATE automations
+                   SET name = ?1,
+                       description = ?2,
+                       icon = ?3,
+                       enabled = ?4,
+                       trusted = ?5,
+                       trigger_type = ?6,
+                       trigger_config_json = ?7,
+                       actions_json = ?8,
+                       variables_json = ?9,
+                       failure_policy = ?10,
+                       updated_at = ?11
+                   WHERE id = ?12"#,
+                params![
+                    input.name,
+                    input.description,
+                    input.icon,
+                    bool_to_sqlite(input.enabled),
+                    bool_to_sqlite(input.trusted),
+                    trigger_type_str(&input.trigger),
+                    serde_json::to_string(&input.trigger).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&input.actions).map_err(|e| e.to_string())?,
+                    serde_json::to_string(&input.variables).map_err(|e| e.to_string())?,
+                    failure_policy_str(&input.failure_policy),
+                    now_iso,
+                    id,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            drop(conn);
+            let updated = self.get_automation(id)?;
+            if updated.enabled {
+                self.register_enabled_automation(&updated)?;
+            }
+            Ok(updated)
+        })();
+
+        let updated = match update_result {
+            Ok(updated) => updated,
+            Err(error) => {
+                self.restore_automation(&previous).map_err(|rollback| {
+                    format!("{}; database rollback failed: {}", error, rollback)
+                })?;
+                if previous.enabled {
+                    self.register_enabled_automation(&previous)
+                        .map_err(|rollback| {
+                            format!("{}; trigger rollback failed: {}", error, rollback)
+                        })?;
+                }
+                return Err(error);
+            }
+        };
+
+        tracing::info!(
+            target: "automation",
+            automation_id = %updated.id,
+            name = %updated.name,
+            "Automation updated"
+        );
+
+        Ok(updated)
+    }
+
+    fn restore_automation(&self, original: &Automation) -> Result<(), String> {
+        let conn = self.db()?;
+        conn.execute(
+            r#"UPDATE automations SET name = ?1, description = ?2, icon = ?3,
+               enabled = ?4, trusted = ?5, trigger_type = ?6, trigger_config_json = ?7,
+               actions_json = ?8, variables_json = ?9, failure_policy = ?10, updated_at = ?11
+               WHERE id = ?12"#,
+            params![
+                original.name,
+                original.description,
+                original.icon,
+                bool_to_sqlite(original.enabled),
+                bool_to_sqlite(original.trusted),
+                trigger_type_str(&original.trigger),
+                serde_json::to_string(&original.trigger).map_err(|e| e.to_string())?,
+                serde_json::to_string(&original.actions).map_err(|e| e.to_string())?,
+                serde_json::to_string(&original.variables).map_err(|e| e.to_string())?,
+                failure_policy_str(&original.failure_policy),
+                original.updated_at,
+                original.id,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_automation(&self, id: &str) -> Result<(), String> {
+        let automation = self.get_automation(id)?;
+        tracing::info!(
+            target: "automation",
+            automation_id = %automation.id,
+            name = %automation.name,
+            "Deleting automation"
+        );
+        if automation.enabled {
+            self.unregister_enabled_automation(&automation)?;
+        }
+
+        let conn = self.db()?;
+        conn.execute("DELETE FROM automations WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tracing::info!(
+            target: "automation",
+            automation_id = %automation.id,
+            "Automation deleted"
+        );
+        Ok(())
+    }
+
+    pub fn duplicate_automation(&self, id: &str) -> Result<Automation, String> {
+        let original = self.get_automation(id)?;
+        self.create_automation(&AutomationInput {
+            name: format!("{} (copy)", original.name),
+            description: original.description,
+            icon: original.icon,
+            enabled: false,
+            trusted: false,
+            trigger: original.trigger,
+            actions: original.actions,
+            variables: original.variables,
+            failure_policy: original.failure_policy,
+        })
+    }
+
+    pub fn list_automations(&self) -> Result<Vec<AutomationSummary>, String> {
+        self.prune_old_runs()?;
+        let conn = self.db()?;
+        let mut stmt = conn
+            .prepare(
+                r#"SELECT
+                       id, name, description, icon, enabled, trusted, trigger_type,
+                       trigger_config_json, actions_json, last_run_at, last_run_status
+                   FROM automations
+                   ORDER BY updated_at DESC"#,
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let trigger_json: String = row.get(7)?;
+                let actions_json: String = row.get(8)?;
+                let trigger: TriggerConfig =
+                    serde_json::from_str(&trigger_json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            7,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?;
+                let actions: Vec<AutomationAction> =
+                    serde_json::from_str(&actions_json).map_err(|error| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            8,
+                            rusqlite::types::Type::Text,
+                            Box::new(error),
+                        )
+                    })?;
+                let last_run_status: Option<String> = row.get(10)?;
+                Ok(AutomationSummary {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    icon: row.get(3)?,
+                    enabled: row.get::<_, i32>(4)? != 0,
+                    trusted: row.get::<_, i32>(5)? != 0,
+                    trigger_type: row.get(6)?,
+                    trigger_summary: format_trigger_summary(&trigger),
+                    action_count: actions.len(),
+                    last_run_at: row.get(9)?,
+                    last_run_status: last_run_status.and_then(|value| parse_run_status(&value)),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut summaries = Vec::new();
+        for row in rows {
+            summaries.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(summaries)
+    }
+
+    pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
+        let automation = self.get_automation(id)?;
+        if automation.enabled == enabled {
+            return Ok(());
+        }
+        tracing::info!(
+            target: "automation",
+            automation_id = %id,
+            enabled,
+            "Setting automation enabled state"
+        );
+
+        let now_iso = chrono::Utc::now().to_rfc3339();
+        {
+            let conn = self.db()?;
+            conn.execute(
+                "UPDATE automations SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+                params![bool_to_sqlite(enabled), now_iso, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let mut updated = automation.clone();
+        updated.enabled = enabled;
+        let transition = if enabled {
+            self.register_enabled_automation(&updated)
+        } else {
+            self.unregister_enabled_automation(&automation)
+        };
+        if let Err(error) = transition {
+            let conn = self.db()?;
+            conn.execute(
+                "UPDATE automations SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+                params![
+                    bool_to_sqlite(automation.enabled),
+                    automation.updated_at,
+                    id
+                ],
+            )
+            .map_err(|rollback| format!("{}; database rollback failed: {}", error, rollback))?;
+            return Err(error);
+        }
+
+        Ok(())
+    }
+
+    pub fn run_automation(&self, id: &str, input: Option<String>) -> Result<AutomationRun, String> {
+        self.run_triggered_automation(id, "manual", input)
+    }
+
+    pub fn run_triggered_automation(
+        &self,
+        id: &str,
+        trigger_source: &str,
+        input: Option<String>,
+    ) -> Result<AutomationRun, String> {
+        tracing::info!(
+            target: "automation",
+            automation_id = %id,
+            trigger_source = %trigger_source,
+            has_input = input.is_some(),
+            "Queueing automation run"
+        );
+        let settings = self.automation_settings();
+        if !settings.automation_engine_enabled {
+            return Err("Automation engine is disabled in settings".to_string());
+        }
+        if trigger_source == "schedule" && !settings.automation_enable_schedule_triggers {
+            return Err("Schedule triggers are disabled in settings".to_string());
+        }
+        if trigger_source == "typed" && !settings.automation_enable_typed_triggers {
+            return Err("Typed triggers are disabled in settings".to_string());
+        }
+        let automation = self.get_automation(id)?;
+        let run_id = uuid::Uuid::new_v4().to_string();
+        let started_at = chrono::Utc::now().to_rfc3339();
+        let clipboard = arboard::Clipboard::new()
+            .ok()
+            .and_then(|mut clipboard| clipboard.get_text().ok());
+        let selection = {
+            let text = get_text();
+            if text.trim().is_empty() {
+                None
+            } else {
+                Some(text)
+            }
+        };
+        let latest_download_path = downloads::downloads_get_latest()
+            .ok()
+            .flatten()
+            .map(|item| item.path);
+        tracing::debug!(
+            target: "automation",
+            automation_id = %id,
+            run_id = %run_id,
+            trigger_source = %trigger_source,
+            has_clipboard = clipboard.is_some(),
+            has_selection = selection.is_some(),
+            has_latest_download = latest_download_path.is_some(),
+            "Resolved initial automation context"
+        );
+        let context = resolve_initial_context(
+            id,
+            &run_id,
+            trigger_source,
+            automation.trusted,
+            input,
+            clipboard,
+            selection,
+            latest_download_path,
+        );
+
+        {
+            let conn = self.db()?;
+            engine::create_run_record(&conn, id, &run_id, trigger_source)?;
+        }
+
+        let db = self.db.clone();
+        let app_handle = self.app_handle.clone();
+        let automation_clone = automation.clone();
+        let running_tasks = self.running_tasks.clone();
+        let run_id_for_task = run_id.clone();
+        let (abort_handle, abort_registration) = AbortHandle::new_pair();
+        self.running_tasks
+            .lock()
+            .map_err(|e| format!("Mutex poisoned: {}", e))?
+            .insert(run_id.clone(), abort_handle);
+
+        tauri::async_runtime::spawn(async move {
+            let future = Abortable::new(
+                async move {
+                    engine::execute_run(app_handle, db, automation_clone, context).await;
+                },
+                abort_registration,
+            );
+            let _ = future.await;
+            if let Ok(mut tasks) = running_tasks.lock() {
+                tasks.remove(&run_id_for_task);
+            }
+            tracing::debug!(
+                target: "automation",
+                run_id = %run_id_for_task,
+                "Automation run task cleaned up"
+            );
+        });
+
+        let _ = self.app_handle.emit(
+            "automation-run-updated",
+            serde_json::json!({
+                "automationId": id,
+                "runId": run_id,
+                "status": "running"
+            }),
+        );
+
+        Ok(AutomationRun {
+            id: run_id,
+            automation_id: id.to_string(),
+            trigger_source: trigger_source.to_string(),
+            status: RunStatus::Running,
+            started_at,
+            finished_at: None,
+            duration_ms: None,
+            error_message: None,
+            steps: vec![],
+        })
+    }
+
+    pub fn cancel_run(&self, run_id: &str) -> Result<(), String> {
+        tracing::info!(
+            target: "automation",
+            run_id = %run_id,
+            "Cancelling automation run"
+        );
+        if let Ok(mut tasks) = self.running_tasks.lock() {
+            if let Some(handle) = tasks.remove(run_id) {
+                handle.abort();
+            }
+        }
+
+        let conn = self.db()?;
+        let automation_id: String = conn
+            .query_row(
+                "SELECT automation_id FROM automation_runs WHERE id = ?1",
+                params![run_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Run '{}' not found: {}", run_id, e))?;
+        if !engine::cancel_run_record(&conn, run_id)? {
+            tracing::debug!(
+                target: "automation",
+                run_id = %run_id,
+                "Automation run already terminal; cancel skipped"
+            );
+            return Ok(());
+        }
+        engine::update_automation_last_run(&conn, &automation_id, "Cancelled")?;
+        let _ = self.app_handle.emit(
+            "automation-run-updated",
+            serde_json::json!({
+                "automationId": automation_id,
+                "runId": run_id,
+                "status": "cancelled",
+                "errorMessage": "Run cancelled"
+            }),
+        );
+        Ok(())
+    }
+
+    pub fn get_runs(
+        &self,
+        automation_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<AutomationRunSummary>, String> {
+        self.prune_old_runs()?;
+        let conn = self.db()?;
+        let mut runs = Vec::new();
+        if let Some(id) = automation_id {
+            let mut stmt = conn
+                .prepare(
+                    r#"SELECT id, automation_id, trigger_source, status, started_at, finished_at, duration_ms, error_message
+                       FROM automation_runs
+                       WHERE automation_id = ?1
+                       ORDER BY started_at DESC
+                       LIMIT ?2"#,
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![id, limit], |row| {
+                    Ok(AutomationRunSummary {
+                        id: row.get(0)?,
+                        automation_id: row.get(1)?,
+                        trigger_source: row.get(2)?,
+                        status: parse_run_status(&row.get::<_, String>(3)?)
+                            .unwrap_or(RunStatus::Failed),
+                        started_at: row.get(4)?,
+                        finished_at: row.get(5)?,
+                        duration_ms: row.get(6)?,
+                        error_message: row.get(7)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                runs.push(row.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    r#"SELECT id, automation_id, trigger_source, status, started_at, finished_at, duration_ms, error_message
+                       FROM automation_runs
+                       ORDER BY started_at DESC
+                       LIMIT ?1"#,
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![limit], |row| {
+                    Ok(AutomationRunSummary {
+                        id: row.get(0)?,
+                        automation_id: row.get(1)?,
+                        trigger_source: row.get(2)?,
+                        status: parse_run_status(&row.get::<_, String>(3)?)
+                            .unwrap_or(RunStatus::Failed),
+                        started_at: row.get(4)?,
+                        finished_at: row.get(5)?,
+                        duration_ms: row.get(6)?,
+                        error_message: row.get(7)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                runs.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(runs)
+    }
+
+    pub fn get_run(&self, run_id: &str) -> Result<AutomationRun, String> {
+        self.prune_old_runs()?;
+        let conn = self.db()?;
+        let mut stmt = conn
+            .prepare(
+                r#"SELECT id, automation_id, trigger_source, status, started_at, finished_at, duration_ms, error_message
+                   FROM automation_runs
+                   WHERE id = ?1"#,
+            )
+            .map_err(|e| e.to_string())?;
+        let run = stmt
+            .query_row(params![run_id], |row| {
+                Ok(AutomationRun {
+                    id: row.get(0)?,
+                    automation_id: row.get(1)?,
+                    trigger_source: row.get(2)?,
+                    status: parse_run_status(&row.get::<_, String>(3)?)
+                        .unwrap_or(RunStatus::Failed),
+                    started_at: row.get(4)?,
+                    finished_at: row.get(5)?,
+                    duration_ms: row.get(6)?,
+                    error_message: row.get(7)?,
+                    steps: vec![],
+                })
+            })
+            .map_err(|e| format!("Run '{}' not found: {}", run_id, e))?;
+
+        let mut step_stmt = conn
+            .prepare(
+                r#"SELECT id, run_id, action_id, action_index, action_type, status, started_at, finished_at, duration_ms, stdout, stderr, error_message
+                   FROM automation_run_steps
+                   WHERE run_id = ?1
+                   ORDER BY action_index"#,
+            )
+            .map_err(|e| e.to_string())?;
+        let step_rows = step_stmt
+            .query_map(params![run_id], |row| {
+                Ok(AutomationRunStep {
+                    id: row.get(0)?,
+                    run_id: row.get(1)?,
+                    action_id: row.get(2)?,
+                    action_index: row.get(3)?,
+                    action_type: row.get(4)?,
+                    status: parse_run_status(&row.get::<_, String>(5)?)
+                        .unwrap_or(RunStatus::Failed),
+                    started_at: row.get(6)?,
+                    finished_at: row.get(7)?,
+                    duration_ms: row.get(8)?,
+                    stdout: row.get(9)?,
+                    stderr: row.get(10)?,
+                    error_message: row.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut steps = Vec::new();
+        for row in step_rows {
+            steps.push(row.map_err(|e| e.to_string())?);
+        }
+
+        Ok(AutomationRun { steps, ..run })
+    }
+
+    pub fn export_automations(&self, ids: Vec<String>) -> Result<String, String> {
+        let mut automations = Vec::new();
+        for id in ids {
+            automations.push(self.get_automation(&id)?);
+        }
+        serde_json::to_string_pretty(&serde_json::json!({
+            "schemaVersion": 1,
+            "exportedAt": chrono::Utc::now().to_rfc3339(),
+            "source": "flare",
+            "automations": automations,
+        }))
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn import_automations(
+        &self,
+        payload: &str,
+        _trust: bool,
+    ) -> Result<Vec<AutomationSummary>, String> {
+        let parsed: serde_json::Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
+        let values = parsed["automations"]
+            .as_array()
+            .ok_or("Missing 'automations' array")?;
+
+        let mut imported = Vec::new();
+        for item in values {
+            let automation: Automation =
+                serde_json::from_value(item.clone()).map_err(|e| e.to_string())?;
+            let created = self.create_automation(&AutomationInput {
+                name: automation.name,
+                description: automation.description,
+                icon: automation.icon,
+                enabled: false,
+                trusted: false,
+                trigger: automation.trigger,
+                actions: automation.actions,
+                variables: automation.variables,
+                failure_policy: automation.failure_policy,
+            })?;
+            imported.push(self.summary_from_automation(&created));
+        }
+        Ok(imported)
+    }
+
+    pub fn validate_automation(&self, input: &AutomationInput) -> AutomationValidationResult {
+        let mut errors = Vec::new();
+        let mut warnings = Vec::new();
+        let mut risk_level = AutomationRiskLevel::Safe;
+        let mut action_ids = HashSet::new();
+
+        if input.name.trim().is_empty() {
+            errors.push(AutomationValidationError {
+                path: "name".into(),
+                message: "Name is required".into(),
+            });
+        }
+
+        if input.actions.is_empty() {
+            errors.push(AutomationValidationError {
+                path: "actions".into(),
+                message: "At least one action is required".into(),
+            });
+        }
+
+        for (index, action) in input.actions.iter().enumerate() {
+            if action.id.trim().is_empty() {
+                errors.push(AutomationValidationError {
+                    path: format!("actions[{}].id", index),
+                    message: "Action ID is required".into(),
+                });
+            } else if !action_ids.insert(action.id.clone()) {
+                errors.push(AutomationValidationError {
+                    path: format!("actions[{}].id", index),
+                    message: "Action IDs must be unique".into(),
+                });
+            }
+
+            match &action.action_type {
+                ActionType::Delay { milliseconds } if *milliseconds > 300_000 => {
+                    errors.push(AutomationValidationError {
+                        path: format!("actions[{}].milliseconds", index),
+                        message: "Delay cannot exceed 300000 ms".into(),
+                    });
+                }
+                ActionType::Delay { milliseconds } if *milliseconds == 0 => {
+                    warnings.push(AutomationValidationWarning {
+                        path: format!("actions[{}].milliseconds", index),
+                        message: "Zero delay has no effect".into(),
+                    });
+                }
+                ActionType::Shell {
+                    command,
+                    timeout_ms,
+                    ..
+                } => {
+                    let max_shell_timeout_ms = self
+                        .automation_settings()
+                        .automation_max_shell_timeout_ms
+                        .max(1) as u32;
+                    if command.trim().is_empty() {
+                        errors.push(AutomationValidationError {
+                            path: format!("actions[{}].command", index),
+                            message: "Shell command is required".into(),
+                        });
+                    }
+                    if *timeout_ms == 0 {
+                        errors.push(AutomationValidationError {
+                            path: format!("actions[{}].timeoutMs", index),
+                            message: "Shell timeout must be at least 1 ms".into(),
+                        });
+                    }
+                    if *timeout_ms > max_shell_timeout_ms {
+                        errors.push(AutomationValidationError {
+                            path: format!("actions[{}].timeoutMs", index),
+                            message: format!(
+                                "Shell timeout cannot exceed {} ms",
+                                max_shell_timeout_ms
+                            ),
+                        });
+                    }
+                    risk_level = AutomationRiskLevel::Dangerous;
+                }
+                ActionType::KeyCombo { keys } if keys.is_empty() => {
+                    errors.push(AutomationValidationError {
+                        path: format!("actions[{}].keys", index),
+                        message: "Key combo requires at least one key".into(),
+                    });
+                }
+                ActionType::TypeText { .. }
+                | ActionType::KeyCombo { .. }
+                | ActionType::Process { .. } => {
+                    if !matches!(risk_level, AutomationRiskLevel::Dangerous) {
+                        risk_level = AutomationRiskLevel::Risky;
+                    }
+                }
+                ActionType::Open { target, .. } if target.trim().is_empty() => {
+                    errors.push(AutomationValidationError {
+                        path: format!("actions[{}].target", index),
+                        message: "Open target is required".into(),
+                    });
+                }
+                _ => {}
+            }
+        }
+
+        match &input.trigger {
+            TriggerConfig::Hotkey {
+                hotkey,
+                modifiers,
+                key,
+            } => {
+                if hotkey.trim().is_empty() {
+                    errors.push(AutomationValidationError {
+                        path: "trigger.hotkey".into(),
+                        message: "Hotkey is required".into(),
+                    });
+                }
+                if hotkey_manager::string_to_code(key).is_none() {
+                    errors.push(AutomationValidationError {
+                        path: "trigger.key".into(),
+                        message: "Unsupported hotkey key".into(),
+                    });
+                }
+                if let Some(manager) = self.app_handle.try_state::<hotkey_manager::HotkeyManager>()
+                {
+                    if let Ok(Some(existing)) = manager.detect_conflict(*modifiers as u8, key) {
+                        warnings.push(AutomationValidationWarning {
+                            path: "trigger.hotkey".into(),
+                            message: format!(
+                                "Hotkey conflicts with existing command '{}'",
+                                existing
+                            ),
+                        });
+                    }
+                }
+            }
+            TriggerConfig::Typed { alias } => {
+                if alias.trim().is_empty() {
+                    errors.push(AutomationValidationError {
+                        path: "trigger.alias".into(),
+                        message: "Typed alias is required".into(),
+                    });
+                } else if alias.chars().any(char::is_whitespace) {
+                    errors.push(AutomationValidationError {
+                        path: "trigger.alias".into(),
+                        message: "Typed alias cannot contain whitespace".into(),
+                    });
+                } else if let Some(manager) = self.app_handle.try_state::<AliasManager>() {
+                    if let Ok(existing) = manager.get_all() {
+                        if let Some(command_id) = existing.get(alias) {
+                            warnings.push(AutomationValidationWarning {
+                                path: "trigger.alias".into(),
+                                message: format!("Alias currently points to '{}'", command_id),
+                            });
+                        }
+                    }
+                }
+            }
+            TriggerConfig::Schedule { schedule } => {
+                match schedule {
+                    ScheduleConfig::Interval { seconds } => {
+                        if *seconds == 0 {
+                            errors.push(AutomationValidationError {
+                                path: "trigger.schedule.seconds".into(),
+                                message: "Interval seconds must be greater than 0".into(),
+                            });
+                        }
+                    }
+                    ScheduleConfig::Daily { time } => {
+                        if !is_valid_hhmm(time) {
+                            errors.push(AutomationValidationError {
+                                path: "trigger.schedule.time".into(),
+                                message: "Daily schedule time must be HH:MM (24-hour)".into(),
+                            });
+                        }
+                    }
+                    ScheduleConfig::Weekly { day_of_week, time } => {
+                        if *day_of_week > 6 {
+                            errors.push(AutomationValidationError {
+                                path: "trigger.schedule.dayOfWeek".into(),
+                                message:
+                                    "Weekly dayOfWeek must be between 0 (Monday) and 6 (Sunday)"
+                                        .into(),
+                            });
+                        }
+                        if !is_valid_hhmm(time) {
+                            errors.push(AutomationValidationError {
+                                path: "trigger.schedule.time".into(),
+                                message: "Weekly schedule time must be HH:MM (24-hour)".into(),
+                            });
+                        }
+                    }
+                }
+                if schedules::calculate_next_run(schedule).is_none() {
+                    warnings.push(AutomationValidationWarning {
+                        path: "trigger.schedule".into(),
+                        message: "Could not calculate next run time; check schedule config".into(),
+                    });
+                }
+            }
+            TriggerConfig::Manual => {}
+        }
+
+        AutomationValidationResult {
+            valid: errors.is_empty(),
+            errors,
+            warnings,
+            risk_level,
+        }
+    }
+
+    fn enabled_automations(&self) -> Result<Vec<Automation>, String> {
+        let ids = {
+            let conn = self.db()?;
+            let mut stmt = conn
+                .prepare("SELECT id FROM automations WHERE enabled = 1")
+                .map_err(|e| e.to_string())?;
+            let ids = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            ids
+        };
+
+        let mut automations = Vec::with_capacity(ids.len());
+        for id in ids {
+            automations.push(self.get_automation(&id)?);
+        }
+        Ok(automations)
+    }
+
+    fn register_enabled_automation(&self, automation: &Automation) -> Result<(), String> {
+        if !self.automation_settings().automation_engine_enabled {
+            return Ok(());
+        }
+        tracing::debug!(
+            target: "automation",
+            automation_id = %automation.id,
+            trigger = %trigger_type_str(&automation.trigger),
+            "Registering enabled automation"
+        );
+        match &automation.trigger {
+            TriggerConfig::Manual => Ok(()),
+            TriggerConfig::Hotkey { modifiers, key, .. } => {
+                triggers::register_hotkey(&self.app_handle, &automation.id, *modifiers, key)
+            }
+            TriggerConfig::Typed { .. } => {
+                if !self.automation_settings().automation_enable_typed_triggers {
+                    return Ok(());
+                }
+                Ok(())
+            }
+            TriggerConfig::Schedule { schedule } => {
+                if !self
+                    .automation_settings()
+                    .automation_enable_schedule_triggers
+                {
+                    return Ok(());
+                }
+                self.spawn_schedule_task(&automation.id, schedule)
+            }
+        }
+    }
+
+    fn unregister_enabled_automation(&self, automation: &Automation) -> Result<(), String> {
+        tracing::debug!(
+            target: "automation",
+            automation_id = %automation.id,
+            trigger = %trigger_type_str(&automation.trigger),
+            "Unregistering enabled automation"
+        );
+        match &automation.trigger {
+            TriggerConfig::Manual => Ok(()),
+            TriggerConfig::Hotkey { .. } => {
+                triggers::unregister_hotkey(&self.app_handle, &automation.id)
+            }
+            TriggerConfig::Typed { .. } => Ok(()),
+            TriggerConfig::Schedule { .. } => {
+                if let Ok(mut schedules) = self.scheduled_tasks.lock() {
+                    if let Some(handle) = schedules.remove(&automation.id) {
+                        handle.abort();
+                    }
+                }
+                let conn = self.db()?;
+                conn.execute(
+                    "DELETE FROM automation_schedule_state WHERE automation_id = ?1",
+                    params![automation.id],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            }
+        }
+    }
+
+    fn spawn_schedule_task(
+        &self,
+        automation_id: &str,
+        schedule: &ScheduleConfig,
+    ) -> Result<(), String> {
+        tracing::info!(
+            target: "automation",
+            automation_id = %automation_id,
+            schedule = ?schedule,
+            "Spawning automation schedule task"
+        );
+        if let Ok(mut tasks) = self.scheduled_tasks.lock() {
+            if let Some(handle) = tasks.remove(automation_id) {
+                handle.abort();
+            }
+        }
+
+        let automation_id = automation_id.to_string();
+        let schedule = schedule.clone();
+        let db = self.db.clone();
+        let app_handle = self.app_handle.clone();
+        let scheduled_tasks = self.scheduled_tasks.clone();
+
+        let automation_id_for_task = automation_id.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            let mut next_run = read_saved_next_run_at(&db, &automation_id_for_task)
+                .and_then(|saved| {
+                    schedules::normalize_scheduled_run(&schedule, saved, chrono::Utc::now())
+                })
+                .or_else(|| schedules::next_run_at(&schedule));
+
+            loop {
+                let now = chrono::Utc::now();
+                let scheduled_at = match next_run
+                    .and_then(|next| schedules::normalize_scheduled_run(&schedule, next, now))
+                {
+                    Some(next) => next,
+                    None => {
+                        tracing::warn!(
+                            target: "automation",
+                            automation_id = %automation_id_for_task,
+                            "Invalid schedule config"
+                        );
+                        break;
+                    }
+                };
+
+                tracing::debug!(
+                    target: "automation",
+                    automation_id = %automation_id_for_task,
+                    next_run_at = %scheduled_at.to_rfc3339(),
+                    "Automation schedule waiting for next run"
+                );
+
+                if let Ok(conn) = db.lock() {
+                    let _ = conn.execute(
+                        r#"INSERT INTO automation_schedule_state (automation_id, next_run_at, last_checked_at)
+                           VALUES (?1, ?2, ?3)
+                           ON CONFLICT(automation_id) DO UPDATE SET next_run_at = excluded.next_run_at, last_checked_at = excluded.last_checked_at"#,
+                        params![
+                            &automation_id_for_task,
+                            scheduled_at.to_rfc3339(),
+                            chrono::Utc::now().to_rfc3339(),
+                        ],
+                    );
+                }
+
+                if scheduled_at > now {
+                    tokio::time::sleep(schedules::duration_until(scheduled_at)).await;
+                }
+
+                if let Err(error) = app_handle
+                    .state::<AutomationManager>()
+                    .run_triggered_automation(&automation_id_for_task, "schedule", None)
+                {
+                    tracing::error!(
+                        target: "automation",
+                        automation_id = %automation_id_for_task,
+                        error = %error,
+                        "Failed to run scheduled automation"
+                    );
+                }
+
+                next_run = schedules::next_run_after(&schedule, chrono::Utc::now());
+            }
+
+            if let Ok(mut tasks) = scheduled_tasks.lock() {
+                tasks.remove(&automation_id_for_task);
+            }
+            tracing::debug!(
+                target: "automation",
+                automation_id = %automation_id_for_task,
+                "Automation schedule task exited"
+            );
+        });
+
+        self.scheduled_tasks
+            .lock()
+            .map_err(|e| format!("Mutex poisoned: {}", e))?
+            .insert(automation_id.to_string(), task);
+
+        Ok(())
+    }
+
+    fn summary_from_automation(&self, automation: &Automation) -> AutomationSummary {
+        AutomationSummary {
+            id: automation.id.clone(),
+            name: automation.name.clone(),
+            description: automation.description.clone(),
+            icon: automation.icon.clone(),
+            enabled: automation.enabled,
+            trusted: automation.trusted,
+            trigger_type: trigger_type_str(&automation.trigger).to_string(),
+            trigger_summary: format_trigger_summary(&automation.trigger),
+            action_count: automation.actions.len(),
+            last_run_at: automation.last_run_at.clone(),
+            last_run_status: automation.last_run_status.clone(),
+        }
+    }
+
+    fn ensure_valid_input(&self, input: &AutomationInput) -> Result<(), String> {
+        let validation = self.validate_automation(input);
+        if validation.valid {
+            return Ok(());
+        }
+
+        let error_list = validation
+            .errors
+            .iter()
+            .map(|issue| format!("{}: {}", issue.path, issue.message))
+            .collect::<Vec<_>>()
+            .join("; ");
+        Err(format!("Validation failed: {}", error_list))
+    }
+
+    fn automation_settings(&self) -> AppSettings {
+        if let Some(manager) = self.app_handle.try_state::<SettingsManager>() {
+            if let Ok(settings) = manager.get_settings() {
+                return settings;
+            }
+        }
+        AppSettings::default()
+    }
+
+    fn prune_old_runs(&self) -> Result<(), String> {
+        let days = self
+            .automation_settings()
+            .automation_run_log_retention_days
+            .max(1);
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(days as i64)).to_rfc3339();
+        let conn = self.db()?;
+        conn.execute(
+            "DELETE FROM automation_run_steps WHERE run_id IN (SELECT id FROM automation_runs WHERE started_at < ?1)",
+            params![cutoff.clone()],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM automation_runs WHERE started_at < ?1",
+            params![cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn ensure_trigger_conflicts(
+        &self,
+        input: &AutomationInput,
+        excluded_automation_id: Option<&str>,
+    ) -> Result<(), String> {
+        match &input.trigger {
+            TriggerConfig::Typed { alias } => {
+                let normalized = alias.trim().to_ascii_lowercase();
+                if normalized.is_empty() {
+                    return Ok(());
+                }
+
+                if is_reserved_typed_keyword(&normalized) {
+                    return Err(format!(
+                        "Validation failed: trigger.alias: '{}' is reserved",
+                        alias
+                    ));
+                }
+
+                if let Some(alias_manager) = self.app_handle.try_state::<AliasManager>() {
+                    let aliases = alias_manager.get_all().map_err(|e| e.to_string())?;
+                    if let Some(existing_command) = aliases.get(alias.trim()) {
+                        let own_legacy_command = excluded_automation_id
+                            .map(triggers::automation_command_id)
+                            .unwrap_or_default();
+                        if *existing_command != own_legacy_command {
+                            return Err(format!(
+                                "Validation failed: trigger.alias: '{}' conflicts with existing alias '{}'",
+                                alias, existing_command
+                            ));
+                        }
+                    }
+                }
+
+                let conn = self.db()?;
+                let mut stmt = conn
+                    .prepare("SELECT id, trigger_config_json FROM automations")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        let id: String = row.get(0)?;
+                        let trigger_json: String = row.get(1)?;
+                        Ok((id, trigger_json))
+                    })
+                    .map_err(|e| e.to_string())?;
+
+                for row in rows {
+                    let (existing_id, trigger_json) = row.map_err(|e| e.to_string())?;
+                    if excluded_automation_id == Some(existing_id.as_str()) {
+                        continue;
+                    }
+                    let trigger: TriggerConfig = serde_json::from_str(&trigger_json)
+                        .map_err(|e| format!("Failed to parse trigger '{}': {}", existing_id, e))?;
+                    if let TriggerConfig::Typed {
+                        alias: existing_alias,
+                    } = trigger
+                    {
+                        if existing_alias.trim().eq_ignore_ascii_case(alias.trim()) {
+                            return Err(format!(
+                                "Validation failed: trigger.alias: '{}' is already used by automation '{}'",
+                                alias, existing_id
+                            ));
+                        }
+                    }
+                }
+            }
+            TriggerConfig::Hotkey { modifiers, key, .. } => {
+                if let Some(manager) = self.app_handle.try_state::<hotkey_manager::HotkeyManager>()
+                {
+                    if let Ok(Some(existing)) = manager.detect_conflict(*modifiers as u8, key) {
+                        let own_command = excluded_automation_id
+                            .map(triggers::automation_command_id)
+                            .unwrap_or_default();
+                        if existing == own_command {
+                            return Ok(());
+                        }
+                        return Err(format!(
+                            "Validation failed: trigger.hotkey: conflicts with '{}'",
+                            existing
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+}
+
+fn trigger_type_str(trigger: &TriggerConfig) -> &'static str {
+    match trigger {
+        TriggerConfig::Manual => "manual",
+        TriggerConfig::Hotkey { .. } => "hotkey",
+        TriggerConfig::Typed { .. } => "typed",
+        TriggerConfig::Schedule { .. } => "schedule",
+    }
+}
+
+fn failure_policy_str(policy: &FailurePolicy) -> &'static str {
+    match policy {
+        FailurePolicy::Stop => "stop",
+        FailurePolicy::Continue => "continue",
+        FailurePolicy::Ask => "ask",
+    }
+}
+
+fn parse_failure_policy(policy: &str) -> FailurePolicy {
+    match policy {
+        "continue" => FailurePolicy::Continue,
+        "ask" => FailurePolicy::Ask,
+        _ => FailurePolicy::Stop,
+    }
+}
+
+fn format_trigger_summary(trigger: &TriggerConfig) -> String {
+    match trigger {
+        TriggerConfig::Manual => "Manual".to_string(),
+        TriggerConfig::Hotkey { hotkey, .. } => hotkey.clone(),
+        TriggerConfig::Typed { alias } => format!("Alias: {}", alias),
+        TriggerConfig::Schedule { schedule } => match schedule {
+            ScheduleConfig::Interval { seconds } => format!("Every {}s", seconds),
+            ScheduleConfig::Daily { time } => format!("Daily at {}", time),
+            ScheduleConfig::Weekly { day_of_week, time } => {
+                format!("Weekly on {} at {}", day_name(*day_of_week), time)
+            }
+        },
+    }
+}
+
+fn day_name(day_of_week: u32) -> &'static str {
+    match day_of_week {
+        0 => "Monday",
+        1 => "Tuesday",
+        2 => "Wednesday",
+        3 => "Thursday",
+        4 => "Friday",
+        5 => "Saturday",
+        6 => "Sunday",
+        _ => "Unknown",
+    }
+}
+
+fn is_valid_hhmm(value: &str) -> bool {
+    let mut parts = value.split(':');
+    let (Some(hour), Some(minute), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+
+    let Ok(hour) = hour.parse::<u32>() else {
+        return false;
+    };
+    let Ok(minute) = minute.parse::<u32>() else {
+        return false;
+    };
+
+    hour <= 23 && minute <= 59
+}
+
+fn bool_to_sqlite(value: bool) -> i32 {
+    if value {
+        1
+    } else {
+        0
+    }
+}
+
+fn is_reserved_typed_keyword(alias: &str) -> bool {
+    matches!(
+        alias,
+        "settings"
+            | "store"
+            | "history"
+            | "automations"
+            | "extensions"
+            | "downloads"
+            | "snippets"
+            | "quick-ai"
+            | "ai-chat"
+    )
+}
+
+fn read_saved_next_run_at(
+    db: &Arc<Mutex<Connection>>,
+    automation_id: &str,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    let conn = db.lock().ok()?;
+    let next_run_at: Option<String> = conn
+        .query_row(
+            "SELECT next_run_at FROM automation_schedule_state WHERE automation_id = ?1",
+            params![automation_id],
+            |row| row.get(0),
+        )
+        .ok();
+
+    next_run_at.and_then(|value| {
+        chrono::DateTime::parse_from_rfc3339(&value)
+            .ok()
+            .map(|dt| dt.with_timezone(&chrono::Utc))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn valid_hhmm_accepts_24h_time() {
+        assert!(is_valid_hhmm("00:00"));
+        assert!(is_valid_hhmm("09:30"));
+        assert!(is_valid_hhmm("23:59"));
+    }
+
+    #[test]
+    fn valid_hhmm_rejects_invalid_values() {
+        assert!(!is_valid_hhmm("24:00"));
+        assert!(!is_valid_hhmm("12:60"));
+        assert!(!is_valid_hhmm("abc"));
+        assert!(!is_valid_hhmm("12:30:00"));
+    }
+
+    #[test]
+    fn typed_keyword_reservations() {
+        assert!(is_reserved_typed_keyword("automations"));
+        assert!(is_reserved_typed_keyword("settings"));
+        assert!(!is_reserved_typed_keyword("my-workflow"));
+    }
+
+    #[test]
+    fn parse_failure_policy_defaults_to_stop() {
+        assert!(matches!(
+            parse_failure_policy("continue"),
+            FailurePolicy::Continue
+        ));
+        assert!(matches!(parse_failure_policy("ask"), FailurePolicy::Ask));
+        assert!(matches!(
+            parse_failure_policy("anything-else"),
+            FailurePolicy::Stop
+        ));
+    }
+
+    #[test]
+    fn trigger_summary_formats_schedule_variants() {
+        let interval = TriggerConfig::Schedule {
+            schedule: ScheduleConfig::Interval { seconds: 30 },
+        };
+        let daily = TriggerConfig::Schedule {
+            schedule: ScheduleConfig::Daily {
+                time: "09:15".into(),
+            },
+        };
+        let weekly = TriggerConfig::Schedule {
+            schedule: ScheduleConfig::Weekly {
+                day_of_week: 2,
+                time: "18:45".into(),
+            },
+        };
+
+        assert_eq!(format_trigger_summary(&interval), "Every 30s");
+        assert_eq!(format_trigger_summary(&daily), "Daily at 09:15");
+        assert_eq!(
+            format_trigger_summary(&weekly),
+            "Weekly on Wednesday at 18:45"
+        );
+    }
+
+    #[test]
+    fn read_saved_next_run_parses_rfc3339_value() {
+        let conn = Connection::open_in_memory().expect("open sqlite");
+        conn.execute_batch(
+            r#"
+            CREATE TABLE automation_schedule_state (
+                automation_id TEXT PRIMARY KEY,
+                next_run_at TEXT NOT NULL,
+                last_checked_at TEXT NOT NULL
+            );
+            "#,
+        )
+        .expect("create table");
+
+        let next_run = chrono::Utc::now();
+        conn.execute(
+            "INSERT INTO automation_schedule_state (automation_id, next_run_at, last_checked_at) VALUES (?1, ?2, ?3)",
+            params!["a1", next_run.to_rfc3339(), next_run.to_rfc3339()],
+        )
+        .expect("insert row");
+
+        let db = Arc::new(Mutex::new(conn));
+        let parsed = read_saved_next_run_at(&db, "a1").expect("next run exists");
+        assert_eq!(parsed.timestamp(), next_run.timestamp());
+    }
+}

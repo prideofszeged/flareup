@@ -76,7 +76,9 @@
 				<Icon {icon} class="size-5 shrink-0" />
 			{/if}
 			{#if alias}
-				<span class="bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 rounded px-1.5 py-0.5 text-xs font-medium">
+				<span
+					class="rounded border border-emerald-500/50 bg-emerald-500/20 px-1.5 py-0.5 text-xs font-medium text-emerald-400"
+				>
 					{alias}
 				</span>
 			{/if}
