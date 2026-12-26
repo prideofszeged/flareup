@@ -292,9 +292,14 @@ async fn execute_open(
                 );
                 return Err("App launch cancelled by user".to_string());
             }
-            std::process::Command::new(target)
-                .spawn()
-                .map_err(|e| format!("Failed to launch app '{}': {}", target, e))?;
+            if target.starts_with("desktop:") {
+                crate::launch_app(target.into(), None).await?;
+            } else {
+                // Existing workflows may name a literal executable without a desktop entry.
+                std::process::Command::new(target)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch app '{}': {}", target, e))?;
+            }
         }
     }
 

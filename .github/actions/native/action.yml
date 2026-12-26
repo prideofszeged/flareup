@@ -1,0 +1,78 @@
+name: Prepare Flare native build
+description: Set up the locked Rust dependencies, Node sidecar and Linux Swift runtime on Ubuntu 24.04
+outputs:
+  library-path:
+    description: Shared library search path for native compilation and tests
+    value: ${{ steps.stage.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Install native dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf libxdo-dev \
+          libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev
+    - uses: dtolnay/rust-toolchain@1.99.0
+      with:
+        components: rustfmt, clippy
+    - uses: swatinem/rust-cache@v2
+      with:
+        workspaces: './src-tauri -> target'
+    - uses: pnpm/action-setup@v4
+      with:
+        version: 10.11.1
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - shell: bash
+      run: pnpm --filter sidecar build
+    # Cache clean copies. build.rs modifies the staged ELF files with patchelf.
+    - name: Restore Swift runtime and wrapper
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/flare-swift
+        key: flare-swift-6.1.2-ubuntu24-${{ runner.arch }}-${{ hashFiles('.github/actions/native/action.yml', 'src-tauri/SoulverWrapper/**') }}
+    - name: Validate Swift cache
+      id: swift-cache
+      shell: bash
+      run: |
+        cache="$RUNNER_TEMP/flare-swift"
+        if [[ -s "$cache/libSoulverWrapper.so" && -s "$cache/runtime/libswiftCore.so" && -s "$cache/SHA256SUMS" ]] &&
+           (cd "$cache" && sha256sum --check --quiet SHA256SUMS); then
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: swift-actions/setup-swift@v2
+      if: steps.swift-cache.outputs.valid != 'true'
+      with:
+        swift-version: '6.1.2'
+    - name: Build Swift wrapper on cache miss
+      if: steps.swift-cache.outputs.valid != 'true'
+      shell: bash
+      run: |
+        cache="$RUNNER_TEMP/flare-swift"
+        rm -rf -- "$cache"
+        mkdir -p "$cache/runtime"
+        libdir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
+        cp "$libdir"/*.so "$cache/runtime/"
+        cd src-tauri/SoulverWrapper
+        swift build -c release
+        cp .build/release/libSoulverWrapper.so "$cache/"
+        cd "$cache"
+        sha256sum libSoulverWrapper.so runtime/*.so > SHA256SUMS
+    - name: Stage runtime and check native links
+      id: stage
+      shell: bash
+      run: |
+        cd src-tauri/SoulverWrapper
+        cache="$RUNNER_TEMP/flare-swift"
+        mkdir -p .build/release
+        cp "$cache/libSoulverWrapper.so" .build/release/
+        cp -n "$cache/runtime/"*.so Vendor/SoulverCore-linux/
+        export LD_LIBRARY_PATH="$PWD/.build/release:$PWD/Vendor/SoulverCore-linux"
+        ldd .build/release/libSoulverWrapper.so | tee "$RUNNER_TEMP/flare-links"
+        if grep -q 'not found' "$RUNNER_TEMP/flare-links"; then exit 1; fi
+        echo "path=$LD_LIBRARY_PATH" >> "$GITHUB_OUTPUT"

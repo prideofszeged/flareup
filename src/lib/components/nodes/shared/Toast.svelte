@@ -16,13 +16,7 @@
 	let open = $state(false);
 	const scopeId = `toast-menu-${crypto.randomUUID()}`;
 
-	$effect(() => {
-		if (open) {
-			focusManager.requestFocus(scopeId);
-		} else {
-			focusManager.releaseFocus(scopeId);
-		}
-	});
+	$effect(() => focusManager.trackScope(scopeId, open));
 
 	const actions = $derived.by(() => {
 		if (!toast) return [];

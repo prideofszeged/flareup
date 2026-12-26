@@ -1,0 +1,77 @@
+name: Build development DEB
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'sidecar/**'
+      - 'packages/**'
+      - 'static/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '*.config.*'
+      - '.github/actions/native/**'
+      - '.github/workflows/deb.yml'
+  pull_request:
+    paths:
+      - '.github/actions/native/**'
+      - '.github/workflows/deb.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/native
+        id: native
+      - name: Build development package
+        run: pnpm tauri build --ci --bundles deb -- --locked
+        env:
+          LD_LIBRARY_PATH: ${{ steps.native.outputs.library-path }}
+      - name: Verify package and installed revision
+        id: package
+        run: |
+          revision="$(git rev-parse --short=8 HEAD)"
+          version="$(node -p 'require("./package.json").version')"
+          cd src-tauri/target/release/bundle/deb
+          deb="flare_${version}_amd64.deb"
+          test "$(dpkg-deb -f "$deb" Package)" = flare
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          dpkg-deb -x "$deb" unpacked
+          test -x unpacked/usr/bin/app
+          expected="flare $version+g$revision"
+          test "$(unpacked/usr/bin/flare --version)" = "$expected"
+          sudo apt-get install -y --no-remove "./$deb"
+          sudo apt-get install -y --no-remove --reinstall "./$deb"
+          /usr/bin/flare --version
+          test "$(/usr/bin/flare --version)" = "$expected"
+          sha256sum "$deb" | tee SHA256SUMS
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: flare-${{ steps.package.outputs.revision }}-amd64
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/deb/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

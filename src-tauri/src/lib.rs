@@ -53,7 +53,6 @@ use script_commands::ScriptCommandManager;
 use selection::get_text;
 use snippets::engine::ExpansionEngine;
 use snippets::manager::SnippetManager;
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -80,24 +79,19 @@ fn get_installed_apps(app: tauri::AppHandle) -> Vec<App> {
 }
 
 #[tauri::command]
-fn launch_app(exec: String) -> Result<(), String> {
-    let exec_parts: Vec<&str> = exec.split_whitespace().collect();
-    if exec_parts.is_empty() {
-        return Err("Empty exec command".to_string());
-    }
+async fn refresh_apps(app: tauri::AppHandle) -> Result<Vec<App>, String> {
+    tokio::task::spawn_blocking(move || {
+        AppCache::refresh_and_get_apps(&app).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
-    let mut command = Command::new(exec_parts[0]);
-    for arg in &exec_parts[1..] {
-        if !arg.starts_with('%') {
-            command.arg(arg);
-        }
-    }
-
-    command
-        .spawn()
-        .map_err(|e| format!("Failed to launch app: {}", e))?;
-
-    Ok(())
+#[tauri::command]
+async fn launch_app(id: String, target: Option<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || desktop::DesktopFileManager::launch(&id, target.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -211,6 +205,17 @@ fn setup_background_refresh(app: tauri::AppHandle) {
     });
 }
 
+// Activate the native window and its webview. The mounted view owns the
+// caret. A delayed click can hit a different control after navigation.
+fn focus_main_window(window: &tauri::WebviewWindow) {
+    if let Err(error) = window.set_focus() {
+        tracing::warn!(%error, "Failed to focus main window");
+    }
+    if let Err(error) = tauri::Webview::set_focus(window.as_ref()) {
+        tracing::warn!(%error, "Failed to focus main webview");
+    }
+}
+
 fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri_plugin_global_shortcut::{
         Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
@@ -246,33 +251,7 @@ fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
                             let _ = window.show();
                             // Ensure window is on top (Linux WMs sometimes ignore config setting)
                             let _ = window.set_always_on_top(true);
-                            // Request focus immediately
-                            let _ = window.set_focus();
-                            // Use xdotool to force focus via mouse click (bypasses WM focus-stealing prevention)
-                            let window_clone = window.clone();
-                            tauri::async_runtime::spawn(async move {
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                                // Get window position and size to click in the center (on the input)
-                                if let (Ok(pos), Ok(size)) =
-                                    (window_clone.outer_position(), window_clone.outer_size())
-                                {
-                                    // Click near the top center where the search input is
-                                    let click_x = pos.x + (size.width as i32 / 2);
-                                    let click_y = pos.y + 40; // Near top for the input
-                                    let _ = std::process::Command::new("xdotool")
-                                        .args([
-                                            "mousemove",
-                                            "--sync",
-                                            &click_x.to_string(),
-                                            &click_y.to_string(),
-                                            "click",
-                                            "1",
-                                        ])
-                                        .stderr(std::process::Stdio::null())
-                                        .stdout(std::process::Stdio::null())
-                                        .spawn();
-                                }
-                            });
+                            focus_main_window(&window);
                         }
                         Err(e) => {
                             tracing::error!(error = %e, "Failed to check window visibility");
@@ -650,9 +629,7 @@ pub fn run() {
                     if let Err(e) = window.show() {
                         tracing::error!(error = %e, "Failed to show main window for deep link");
                     }
-                    if let Err(e) = window.set_focus() {
-                        tracing::error!(error = %e, "Failed to focus main window for deep link");
-                    }
+                    focus_main_window(&window);
                 }
                 return;
             }
@@ -662,7 +639,7 @@ pub fn run() {
                     let _ = window.hide();
                 } else {
                     let _ = window.show();
-                    let _ = window.set_focus();
+                    focus_main_window(&window);
                 }
             }
         }))
@@ -673,6 +650,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_installed_apps,
+            refresh_apps,
             launch_app,
             get_selected_text,
             show_hud,
@@ -978,7 +956,7 @@ pub fn run() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
-                            let _ = window.set_focus();
+                            focus_main_window(&window);
                         }
                     }
                     _ => {}
@@ -992,7 +970,7 @@ pub fn run() {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
-                            let _ = window.set_focus();
+                            focus_main_window(&window);
                         }
                     }
                 })
@@ -1146,7 +1124,7 @@ pub fn run_dmenu(session: DmenuSession) {
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
-                let _ = window.set_focus();
+                focus_main_window(&window);
 
                 // Delay the event emission to ensure WebView is ready
                 let window_clone = window.clone();

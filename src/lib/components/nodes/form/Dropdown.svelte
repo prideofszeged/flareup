@@ -46,13 +46,7 @@
 		}
 	});
 
-	$effect(() => {
-		if (open) {
-			focusManager.requestFocus(scopeId);
-		} else {
-			focusManager.releaseFocus(scopeId);
-		}
-	});
+	$effect(() => focusManager.trackScope(scopeId, open));
 
 	$effect(() => {
 		if (componentProps?.value !== undefined && componentProps.value !== internalValue) {

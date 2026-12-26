@@ -1,35 +1,14 @@
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct App {
+    // Namespace desktop IDs so they cannot collide with plugin paths or quicklinks.
+    pub id: String,
+    pub desktop_file: PathBuf,
+    pub source: String,
     pub name: String,
     pub comment: Option<String>,
-    pub exec: Option<String>,
+    pub exec: String,
     pub icon_path: Option<String>,
-}
-
-impl App {
-    pub fn new(name: String) -> Self {
-        Self {
-            name,
-            comment: None,
-            exec: None,
-            icon_path: None,
-        }
-    }
-
-    pub fn with_comment(mut self, comment: Option<String>) -> Self {
-        self.comment = comment;
-        self
-    }
-
-    pub fn with_exec(mut self, exec: Option<String>) -> Self {
-        self.exec = exec;
-        self
-    }
-
-    pub fn with_icon_path(mut self, icon_path: Option<String>) -> Self {
-        self.icon_path = icon_path;
-        self
-    }
 }

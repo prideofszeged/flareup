@@ -14,10 +14,10 @@
 		{
 			"id": "feat-002",
 			"name": "Testing Infrastructure",
-			"description": "PR CI runs frontend checks and native tests from a fresh checkout. Rust remains pinned to 1.99.0 until the locked clipboard dependency is upgraded.",
+			"description": "Run frontend check, lint and tests plus native formatting and tests on pull requests and main.",
 			"dependencies": [],
-			"status": "in-progress",
-			"evidence": "Draft PR #7 commit c465f9e: frontend check/lint/42 tests passed; Rust fmt and 124 tests passed on Ubuntu 24.04 with Swift 6.1.2 and Rust 1.99.0. Local Cargo offline cache lacks aho-corasick v1.1.3."
+			"status": "completed",
+			"evidence": "PR #7 merged at 2407f69a. Run 51987237389 passed on the merged tree with 42 frontend tests and 124 Rust tests. Run 51987429792 installed the Ubuntu package and checked the build ID."
 		},
 		{
 			"id": "feat-003",
@@ -29,19 +29,67 @@
 		},
 		{
 			"id": "feat-004",
-			"name": "System Tray / Menu Bar",
-			"description": "Background indicator in system tray for quick access without opening the main window. ROADMAP Phase 3, ~3 days, Medium priority.",
+			"name": "System tray behavior",
+			"description": "Verify Show, Quit and optional tray behavior on supported desktop sessions.",
 			"dependencies": [],
+			"status": "in-progress",
+			"evidence": "src-tauri/src/lib.rs already builds a tray with Show Flare and Quit. Optional visibility and desktop checks remain."
+		},
+		{
+			"id": "feat-005",
+			"name": "Desktop upgrade and application launches",
+			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
+			"dependencies": ["feat-002"],
+			"status": "in-progress",
+			"evidence": "PR #7 is installed and the upgraded cache includes Firefox Snap. PR #8 uses desktop IDs, GIO, a versioned cache and in-palette retry. Firefox Snap launch was confirmed on the merged build. PR #8 also focuses primary search fields without a simulated click. Desktop focus and regression checks on the preview remain open."
+		},
+		{
+			"id": "feat-006",
+			"name": "Automation trigger reliability",
+			"description": "Check registration rollback, trigger source, disabled callbacks, restart, run history and cancellation.",
+			"dependencies": ["feat-002"],
+			"status": "in-progress",
+			"evidence": "PR #7 added failure accounting, scheduling and rollback code. End-to-end registration checks remain open."
+		},
+		{
+			"id": "feat-007",
+			"name": "Workflow preview and batch import",
+			"description": "Preview drafts without side effects and validate imports before writing.",
+			"dependencies": ["feat-006"],
+			"status": "not-started",
+			"evidence": "The existing importer disables imported workflows and clears trust."
+		},
+		{
+			"id": "feat-008",
+			"name": "Editable starter workflows",
+			"description": "Open a project and copy the latest download path using the current editor.",
+			"dependencies": ["feat-005", "feat-007"],
 			"status": "not-started",
 			"evidence": ""
 		},
 		{
-			"id": "feat-005",
-			"name": "Automation and application launch stabilization",
-			"description": "Handle nonzero exit codes, rollback failed trigger registration, preserve cancellation, handle DST scheduling, render filenames safely, and discover Firefox Snap desktop entries.",
+			"id": "feat-009",
+			"name": "Completed downloads and file arrival",
+			"description": "Bind deduplicated events to their originating file. Add selected folders after Downloads is proven.",
+			"dependencies": ["feat-006", "feat-007", "feat-008"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-010",
+			"name": "Extension diagnostics",
+			"description": "Identify missing requirements and suggest Linux substitutes per extension command.",
+			"dependencies": ["feat-005"],
+			"status": "not-started",
+			"evidence": ""
+		},
+		{
+			"id": "feat-011",
+			"name": "Build performance",
+			"description": "Evaluate warm Rust and Swift caches, parallel lint and verified fast Debian builds while preserving all tests.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "src-tauri/src/automation/{engine,manager,schedules}.rs; src-tauri/src/desktop.rs; src/lib/components/JumpMode.svelte. Native PR CI passed; installed Firefox and GNOME Wayland smoke verification pending."
+			"evidence": "PR #8 shares a checksummed Swift cache between tests and development packaging. The first native run saved the cache and passed all 124 baseline tests. See docs/BUILD_PERFORMANCE.md."
 		}
 	],
 	"shipped": [
@@ -58,7 +106,7 @@
 		"Downloads Manager (file watch, history, SQLite): src-tauri/src/downloads/",
 		"Extension Compatibility Checker: src-tauri/src/extensions.rs",
 		"Settings & Theming (9 themes, multi-tab): src/lib/components/SettingsView.svelte",
-		"Automations (event-driven, schedules): src-tauri/src/automation/",
+		"Automations (manual, hotkey, typed, scheduled): src-tauri/src/automation/",
 		"Quicklinks: src-tauri/src/quicklinks.rs",
 		"Jump Mode (fd backend): src-tauri/src/jump_mode.rs",
 		"Process Manager (kill, port lookup): src-tauri/src/process_management.rs",

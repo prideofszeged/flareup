@@ -1,5 +1,6 @@
 import { Command, type Child, open as shellOpen } from '@tauri-apps/plugin-shell';
 import { Unpackr } from 'msgpackr';
+import { appsStore } from './apps.svelte';
 import { uiStore } from '$lib/ui.svelte';
 import { CommandSchema, SidecarMessageWithPluginsSchema, type ImageLike } from '@flare/protocol';
 import { invoke } from '@tauri-apps/api/core';
@@ -198,7 +199,11 @@ class SidecarService {
 
 		if (typedMessage.type === 'open') {
 			const { target, application } = typedMessage.payload;
-			shellOpen(target, application).catch((err) => {
+			const id = application && appsStore.resolveId(application);
+			const opening = id?.startsWith('desktop:')
+				? invoke('launch_app', { id, target })
+				: shellOpen(target, application);
+			opening.catch((err) => {
 				this.#log(`ERROR: Failed to open '${target}': ${err}`);
 				console.error(`Failed to open '${target}':`, err);
 			});

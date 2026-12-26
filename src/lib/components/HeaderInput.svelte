@@ -1,13 +1,21 @@
 <script lang="ts">
 	import { Input, type InputProps } from '$lib/components/ui/input';
+	import { focusManager, focusPrimary } from '$lib/focus.svelte';
 	import { cn } from '$lib/utils';
 
 	let {
 		value = $bindable(),
 		ref = $bindable(null),
+		autofocus,
 		class: className,
 		...rest
 	}: InputProps = $props();
+
+	$effect(() => {
+		if (autofocus && ref instanceof HTMLInputElement && focusManager.activeScope === 'main-input') {
+			return focusPrimary(ref).destroy;
+		}
+	});
 </script>
 
 <Input

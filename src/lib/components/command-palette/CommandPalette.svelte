@@ -5,7 +5,7 @@
 	import BaseList from '$lib/components/BaseList.svelte';
 	import ListItemBase from '../nodes/shared/ListItemBase.svelte';
 	import path from 'path';
-	import { tick, onMount } from 'svelte';
+	import { tick, onDestroy } from 'svelte';
 	import type { Quicklink } from '$lib/quicklinks.svelte';
 	import { appsStore } from '$lib/apps.svelte';
 	import { frecencyStore } from '$lib/frecency.svelte';
@@ -34,6 +34,15 @@
 	let { plugins, onRunPlugin }: Props = $props();
 
 	const { apps: installedApps } = $derived(appsStore);
+	const duplicateNames = $derived.by(() => {
+		const names = new Set<string>();
+		const duplicates = new Set<string>();
+		for (const app of installedApps) {
+			if (names.has(app.name)) duplicates.add(app.name);
+			names.add(app.name);
+		}
+		return duplicates;
+	});
 	const { quicklinks } = $derived(quicklinksStore);
 	const { data: frecencyData } = $derived(frecencyStore);
 
@@ -58,41 +67,7 @@
 
 	const selectedItem = $derived(displayItems[selectedIndex]);
 
-	// Focus input on mount and when window gains focus
-	onMount(() => {
-		// Focus immediately on mount
-		searchInputEl?.focus();
-
-		// Also focus when window gains focus (for hotkey activation)
-		const handleWindowFocus = () => {
-			if (focusManager.activeScope === 'main-input') {
-				searchInputEl?.focus();
-			}
-		};
-
-		window.addEventListener('focus', handleWindowFocus);
-
-		// Also handle visibility changes
-		const handleVisibility = () => {
-			if (!document.hidden && focusManager.activeScope === 'main-input') {
-				tick().then(() => searchInputEl?.focus());
-			}
-		};
-		document.addEventListener('visibilitychange', handleVisibility);
-
-		return () => {
-			window.removeEventListener('focus', handleWindowFocus);
-			document.removeEventListener('visibilitychange', handleVisibility);
-		};
-	});
-
-	$effect(() => {
-		if (focusManager.activeScope === 'main-input') {
-			tick().then(() => {
-				searchInputEl?.focus();
-			});
-		}
-	});
+	onDestroy(() => focusManager.releaseFocus('quicklink-argument'));
 
 	$effect(() => {
 		if (focusManager.activeScope === 'quicklink-argument') {
@@ -184,8 +159,26 @@
 		}
 	}
 
+	$effect(() => {
+		// Keep errors with their original search, even when a refresh removes
+		// the previous selection.
+		void searchText;
+		actions.clearFailure();
+	});
+
 	// Tab key triggers Quick AI when there's text in the search input AND input is focused
 	function handleSearchKeydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' && (e.repeat || actions.busy)) {
+			e.preventDefault();
+			e.stopPropagation();
+			return;
+		}
+		if (actions.failure?.app && e.ctrlKey && e.key.toLowerCase() === 'r') {
+			e.preventDefault();
+			e.stopPropagation();
+			void actions.retryLaunch();
+			return;
+		}
 		// Only intercept Tab if search input is focused and has text
 		if (e.key === 'Tab' && searchText.trim() && document.activeElement === searchInputEl) {
 			console.log('[CommandPalette] Tab detected with focused input and text, triggering Quick AI');
@@ -270,10 +263,34 @@
 	{/snippet}
 
 	{#snippet content()}
-		<div class="grow overflow-y-auto" data-testid="command-palette-content">
+		{#if actions.failure}
+			<div
+				role="alert"
+				class="border-destructive/40 bg-destructive/10 flex items-center gap-3 border-b px-4 py-2 text-sm"
+			>
+				<span class="min-w-0 grow break-words">{actions.failure.message}</span>
+				{#if actions.failure.app}
+					<button
+						type="button"
+						class="bg-background hover:bg-accent shrink-0 rounded border px-2 py-1"
+						onclick={actions.retryLaunch}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') e.stopPropagation();
+						}}
+					>
+						Refresh and retry <kbd class="text-muted-foreground ml-1 text-xs">Ctrl+R</kbd>
+					</button>
+				{/if}
+			</div>
+		{/if}
+		<div
+			class="grow overflow-y-auto"
+			data-testid="command-palette-content"
+			aria-busy={actions.busy}
+		>
 			<BaseList
 				items={displayItems.map((item) => ({ ...item, itemType: 'item' }))}
-				onenter={actions.handleEnter}
+				onenter={actions.activateItem}
 				bind:selectedIndex
 				bind:listElement
 			>
@@ -312,7 +329,9 @@
 					{:else if item.type === 'app'}
 						<ListItemBase
 							title={item.data.name}
-							subtitle={item.data.comment}
+							subtitle={duplicateNames.has(item.data.name)
+								? item.data.id.slice('desktop:'.length)
+								: item.data.comment}
 							icon={item.data.icon_path ?? 'app-window-16'}
 							{isSelected}
 							{onclick}
@@ -326,7 +345,7 @@
 									</span>
 								{/if}
 								<span class="text-muted-foreground ml-auto text-xs whitespace-nowrap">
-									Application
+									{item.data.source === 'System' ? 'Application' : item.data.source}
 								</span>
 							{/snippet}
 						</ListItemBase>

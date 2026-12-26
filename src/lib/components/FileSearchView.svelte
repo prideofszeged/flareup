@@ -1,13 +1,11 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { tick } from 'svelte';
 	import { Loader2, Folder, File } from '@lucide/svelte';
 	import ListItemBase from './nodes/shared/ListItemBase.svelte';
 	import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 	import ActionBar from './nodes/shared/ActionBar.svelte';
 	import BaseList from './BaseList.svelte';
 	import { open } from '@tauri-apps/plugin-shell';
-	import { focusManager } from '$lib/focus.svelte';
 	import HeaderInput from './HeaderInput.svelte';
 	import MainLayout from './layout/MainLayout.svelte';
 	import Header from './layout/Header.svelte';
@@ -33,18 +31,9 @@
 	let selectedIndex = $state(0);
 	let searchText = $state('');
 	let isFetching = $state(false);
-	let searchInputEl: HTMLInputElement | null = $state(null);
 	let lastRequestId = 0;
 
 	const selectedItem = $derived(searchResults[selectedIndex]);
-
-	$effect(() => {
-		if (focusManager.activeScope === 'main-input') {
-			tick().then(() => {
-				searchInputEl?.focus();
-			});
-		}
-	});
 
 	const fetchFiles = async (term: string) => {
 		const requestId = ++lastRequestId;
@@ -147,7 +136,6 @@
 			<HeaderInput
 				placeholder="Search for files and folders..."
 				bind:value={searchText}
-				bind:ref={searchInputEl}
 				autofocus
 				class="!pl-2.5"
 			/>

@@ -9,13 +9,7 @@
 	let categoryPopoverOpen = $state(false);
 	const scopeId = `category-filter-${crypto.randomUUID()}`;
 
-	$effect(() => {
-		if (categoryPopoverOpen) {
-			focusManager.requestFocus(scopeId);
-		} else {
-			focusManager.releaseFocus(scopeId);
-		}
-	});
+	$effect(() => focusManager.trackScope(scopeId, categoryPopoverOpen));
 </script>
 
 <Popover.Root bind:open={categoryPopoverOpen}>
