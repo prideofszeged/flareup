@@ -113,7 +113,7 @@ def check(profile):
                 actions = [{"id": "s", "actionType": {"delay": {"milliseconds": 25}}}]
                 if key == "needs-approval":
                     command = "{shell:/usr/bin/touch " + str(blocked_marker) + "}"
-                    actions = [{"id": "s", "actionType": {"hud": {"title": command}}}]
+                    actions.append({"id": "unapproved", "actionType": {"hud": {"title": command}}})
                 if key == "group":
                     actions = [
                         {"id": "pause", "actionType": {"delay": {"milliseconds": 1500}}},
@@ -197,10 +197,10 @@ def check(profile):
                                 ("same-time-b", "Succeeded")]
 
             wait_for(schedules_finished, "two simultaneous successes and one blocked schedule")
-            steps = db.execute("""SELECT s.status FROM automation_run_steps s
+            steps = db.execute("""SELECT s.action_id,s.status FROM automation_run_steps s
                                   JOIN automation_runs r ON r.id=s.run_id
                                   WHERE r.automation_id='needs-approval'""").fetchall()
-            assert steps == [("Failed",)], steps
+            assert steps == [("unapproved", "Failed")], steps
             assert not blocked_marker.exists()
             print("PASS: scheduled shell variable blocked before execution with one failed step")
             print("PASS: simultaneous schedules each produced one successful run")
@@ -209,13 +209,26 @@ def check(profile):
             # even when the change happens after acceptance and before launch.
             entry.write_bytes(original)
             snapshot = json.dumps(["v1", {app: digest}], separators=(",", ":")).encode()
-            policy = {"localCommandsEnabled": True, "automationConfirmProcessByDefault": False,
+            policy = {"localCommandsEnabled": True, "automationConfirmProcessByDefault": True,
                       "localCommandApprovals": {group: hashlib.sha256(snapshot).hexdigest()}}
             with sqlite3.connect(store / "flareup.db") as settings:
                 settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
                                  (json.dumps(policy),))
             cli("run", app, error="not_approved")
             marker.unlink()
+            # Approval of the group cannot waive an interactive desktop prompt.
+            blocked = cli("run", group)["runId"]
+            wait_for(lambda: cli("status", blocked)["status"] == "failed", "required app prompt")
+            steps = db.execute("SELECT action_id,status FROM automation_run_steps WHERE run_id=?",
+                               (blocked,)).fetchall()
+            assert steps == [("launch", "Failed")], steps
+            assert not marker.exists()
+            print("PASS: local command requiring approval blocked before even the initial delay")
+
+            policy["automationConfirmProcessByDefault"] = False
+            with sqlite3.connect(store / "flareup.db") as settings:
+                settings.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings',?,0)",
+                                 (json.dumps(policy),))
             approved = cli("run", group)["runId"]
             wait_for(lambda: cli("status", approved)["status"] == "succeeded", "approved group")
             wait_for(marker.exists, "approved group launch")

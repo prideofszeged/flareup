@@ -56,8 +56,8 @@
 			"name": "Workflow preview and batch import",
 			"description": "Preview drafts without side effects and validate imports before writing.",
 			"dependencies": ["feat-006"],
-			"status": "in-progress",
-			"evidence": "Read-only draft preview, runtime approval checks, trust invalidation and transactional import on codex/workflow-preview-and-safe-import. See progress.md for verification."
+			"status": "completed",
+			"evidence": "PR #10 adds keyboard preview, runtime approvals, trust invalidation and atomic import. GitHub run 52045635843 passed 164 Rust tests. The local keyboard follow-up passed 75 frontend tests. See progress.md for desktop checks."
 		},
 		{
 			"id": "feat-008",

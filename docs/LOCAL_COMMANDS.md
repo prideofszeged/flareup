@@ -44,7 +44,9 @@ Exit 0 indicates a successful request. Exit 1 reports a transport or dispatch er
 
 ## Workflow limits
 
-Only enabled, trusted, saved workflows consisting of fixed HUD messages, delays and desktop-ID app opens are eligible. The engine must be enabled. Approving a workflow approves its fixed steps. Flare records the desktop entries it uses and checks them again at launch, including after a delay or confirmation. A changed entry invalidates the workflow approval. The workflow approval does not grant separate access to those apps. Prompts remain in effect. Placeholders, shell commands, arbitrary executables, file operations, key injection, process control, nested commands and custom variables are excluded. Command runs skip clipboard and selection capture. A disabled trigger can still be tested manually in the editor.
+Only enabled, trusted, saved workflows consisting of fixed HUD messages, delays and desktop-ID app opens are eligible. The engine must be enabled. Approving a workflow approves its fixed steps. Flare records the desktop entries it uses and checks them again at launch, including after a delay. A changed entry invalidates the workflow approval. The workflow approval does not grant separate access to those apps. Command runs are unattended. If any step requires confirmation, the run fails before executing the first step and history identifies the blocked step. For example, **Also confirm trusted desktop app launches** prevents a workflow that opens an app from running unattended. Check the receipt with `status` to see the final outcome.
+
+Placeholders, shell commands, arbitrary executables, file operations, key injection, process control, nested commands and custom variables are excluded. Command runs skip clipboard and selection capture. A disabled trigger can still be tested manually in the editor.
 
 ## VoiceDesk client
 

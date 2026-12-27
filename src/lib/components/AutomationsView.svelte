@@ -111,6 +111,8 @@
 	let previewResult = $state<AutomationPreviewResult | null>(null);
 	let previewError = $state<string | null>(null);
 	let previewBusy = $state(false);
+	let previewPanel: HTMLElement;
+	let previewOrigin: HTMLElement | null = null;
 	let sampleInput = $state('');
 	let sampleClipboard = $state('');
 	let sampleSelection = $state('');
@@ -864,8 +866,22 @@
 	}
 
 	function handlePreviewShortcut(event: KeyboardEvent) {
+		if (
+			event.key === 'Escape' &&
+			document.activeElement === previewPanel &&
+			previewOrigin?.isConnected
+		) {
+			event.preventDefault();
+			previewOrigin.focus();
+			previewOrigin = null;
+			return;
+		}
 		if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
 			event.preventDefault();
+			if (event.repeat || previewBusy) return;
+			const origin = document.activeElement;
+			if (origin instanceof HTMLElement && origin !== previewPanel) previewOrigin = origin;
+			previewPanel.focus();
 			void previewDraft();
 		}
 	}
@@ -1215,7 +1231,7 @@
 				</div>
 			{/if}
 
-			<div class="mb-4 flex items-center gap-2">
+			<div class="mb-4 flex flex-wrap items-center gap-2">
 				<button
 					class="rounded-md border border-emerald-500 bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-500 disabled:opacity-50"
 					onclick={saveDraft}
@@ -1272,7 +1288,13 @@
 					Delete
 				</button>
 			</div>
-			<section class="mb-4 rounded-md border border-zinc-700 p-3" aria-label="Workflow preview">
+			<section
+				class="focus-visible:ring-ring mb-4 rounded-md border border-zinc-700 p-3 focus-visible:ring-2"
+				aria-label="Workflow preview"
+				bind:this={previewPanel}
+				tabindex="-1"
+				aria-busy={previewBusy}
+			>
 				<h2 class="mb-1 text-sm font-semibold">Workflow preview</h2>
 				<p class="text-muted-foreground mb-3 text-xs">
 					Preview never runs steps, saves, or reads the real clipboard. Runtime values stay symbolic
@@ -1316,7 +1338,7 @@
 						Preview failed: {bounded(previewError)}
 					</div>
 				{:else if previewResult}
-					<div class="mb-2 text-xs font-medium">
+					<div role="status" class="mb-2 text-xs font-medium">
 						Validation: {previewResult.validation.valid ? 'Valid' : 'Invalid'} · Risk: {previewResult
 							.validation.riskLevel}
 					</div>

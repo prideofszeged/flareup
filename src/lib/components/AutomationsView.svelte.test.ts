@@ -333,6 +333,18 @@ describe('AutomationsView.svelte', () => {
 		expect(screen.queryByText(/example-secret/)).not.toBeInTheDocument();
 	});
 
+	it('brings the keyboard preview into focus and returns to the edited field', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		const title = await screen.findByPlaceholderText('HUD title');
+		title.focus();
+		await user.keyboard('{Control>}{Shift>}p{/Shift}{/Control}');
+		const section = screen.getByRole('region', { name: 'Workflow preview' });
+		await waitFor(() => expect(section).toHaveFocus());
+		await user.keyboard('{Escape}');
+		expect(title).toHaveFocus();
+		expect(store.runNow).not.toHaveBeenCalled();
+	});
+
 	it('supports the preview keyboard shortcut and discards stale preview results after edits', async () => {
 		let finishPreview!: (value: unknown) => void;
 		store.preview.mockImplementationOnce(
