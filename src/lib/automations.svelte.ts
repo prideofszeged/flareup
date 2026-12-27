@@ -95,6 +95,33 @@ export type AutomationValidationResult = {
 	riskLevel: 'safe' | 'risky' | 'dangerous';
 };
 
+export type AutomationPreviewSamples = {
+	input?: string;
+	clipboard?: string;
+	selection?: string;
+	latestDownloadPath?: string;
+};
+
+export type AutomationPreviewField = {
+	path: string;
+	label: string;
+	value: string;
+	unresolved: string[];
+};
+
+export type AutomationPreviewStep = {
+	id: string;
+	effect: string;
+	riskLevel: 'safe' | 'risky' | 'dangerous';
+	requiresConfirmation: boolean;
+	fields: AutomationPreviewField[];
+};
+
+export type AutomationPreviewResult = {
+	validation: AutomationValidationResult;
+	steps: AutomationPreviewStep[];
+};
+
 class AutomationsStore {
 	automations = $state<AutomationSummary[]>([]);
 	isLoading = $state(false);
@@ -162,6 +189,10 @@ class AutomationsStore {
 
 	validate(input: AutomationInput) {
 		return invoke<AutomationValidationResult>('automation_validate', { input });
+	}
+
+	preview(input: AutomationInput, samples: AutomationPreviewSamples) {
+		return invoke<AutomationPreviewResult>('automation_preview', { input, samples });
 	}
 
 	export(ids: string[]) {

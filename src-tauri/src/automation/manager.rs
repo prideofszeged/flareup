@@ -521,7 +521,7 @@ impl AutomationManager {
                     input.description,
                     input.icon,
                     bool_to_sqlite(input.enabled),
-                    bool_to_sqlite(input.trusted),
+                    bool_to_sqlite(trust_after_edit(&previous, input)),
                     trigger_type_str(&input.trigger),
                     serde_json::to_string(&input.trigger).map_err(|e| e.to_string())?,
                     serde_json::to_string(&input.actions).map_err(|e| e.to_string())?,
@@ -829,6 +829,7 @@ impl AutomationManager {
                 downloads::downloads_get_latest()
                     .ok()
                     .flatten()
+                    .filter(|item| std::path::Path::new(&item.path).is_file())
                     .map(|item| item.path)
             })
             .flatten();
@@ -1122,35 +1123,90 @@ impl AutomationManager {
         payload: &str,
         _trust: bool,
     ) -> Result<Vec<AutomationSummary>, String> {
-        let parsed: serde_json::Value = serde_json::from_str(payload).map_err(|e| e.to_string())?;
-        let values = parsed["automations"]
-            .as_array()
-            .ok_or("Missing 'automations' array")?;
-
-        let mut imported = Vec::new();
-        for item in values {
-            let automation: Automation =
-                serde_json::from_value(item.clone()).map_err(|e| e.to_string())?;
-            let created = self.create_automation(&AutomationInput {
-                name: automation.name,
-                description: automation.description,
-                icon: automation.icon,
-                enabled: false,
-                trusted: false,
-                trigger: automation.trigger,
-                actions: automation.actions,
-                variables: automation.variables,
-                failure_policy: automation.failure_policy,
+        let _guard = self.begin_transition()?;
+        let inputs = parse_import_batch(payload)?;
+        for (index, input) in inputs.iter().enumerate() {
+            let position = index + 1;
+            self.ensure_valid_input(input)
+                .map_err(|error| format!("Import item {}: {}", position, error))?;
+            self.ensure_trigger_conflicts(input, None).map_err(|_| {
+                format!(
+                    "Import item {}: trigger conflicts with a reserved or existing binding",
+                    position
+                )
             })?;
-            imported.push(self.summary_from_automation(&created));
         }
+        let now_iso = chrono::Utc::now().to_rfc3339();
+        let conn = self.db()?;
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Recheck conflicts while holding the transaction so a batch never
+        // commits against a workflow binding that appeared during preflight.
+        let mut existing_triggers = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare("SELECT trigger_config_json FROM automations")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let json = row.map_err(|e| e.to_string())?;
+                let trigger: TriggerConfig = serde_json::from_str(&json).map_err(|_| {
+                    "Import failed: stored trigger configuration is invalid".to_string()
+                })?;
+                existing_triggers.push(trigger);
+            }
+        }
+        for (index, input) in inputs.iter().enumerate() {
+            if existing_triggers
+                .iter()
+                .chain(inputs[..index].iter().map(|item| &item.trigger))
+                .any(|existing| triggers_conflict(existing, &input.trigger))
+            {
+                return Err(format!(
+                    "Import item {}: trigger conflicts with an existing or imported workflow",
+                    index + 1
+                ));
+            }
+        }
+
+        let imported = insert_import_batch(&tx, &inputs, &now_iso)?;
+        tx.commit()
+            .map_err(|_| "Import failed: could not commit batch".to_string())?;
+        drop(conn);
+        let imported = imported
+            .iter()
+            .map(|automation| self.summary_from_automation(automation))
+            .collect();
         Ok(imported)
     }
 
+    pub fn preview_automation(
+        &self,
+        input: &AutomationInput,
+        samples: super::preview::Samples,
+    ) -> super::preview::Preview {
+        let settings = self.automation_settings();
+        super::preview::inspect(
+            input,
+            samples,
+            settings.automation_confirm_process_by_default,
+            self.validate_structure(input, &settings),
+        )
+    }
+
     pub fn validate_automation(&self, input: &AutomationInput) -> AutomationValidationResult {
+        self.preview_automation(input, Default::default())
+            .validation
+    }
+
+    fn validate_structure(
+        &self,
+        input: &AutomationInput,
+        settings: &AppSettings,
+    ) -> AutomationValidationResult {
         let mut errors = Vec::new();
         let mut warnings = Vec::new();
-        let mut risk_level = AutomationRiskLevel::Safe;
         let mut action_ids = HashSet::new();
 
         if input.name.trim().is_empty() {
@@ -1198,10 +1254,8 @@ impl AutomationManager {
                     timeout_ms,
                     ..
                 } => {
-                    let max_shell_timeout_ms = self
-                        .automation_settings()
-                        .automation_max_shell_timeout_ms
-                        .max(1) as u32;
+                    let max_shell_timeout_ms =
+                        settings.automation_max_shell_timeout_ms.max(1) as u32;
                     if command.trim().is_empty() {
                         errors.push(AutomationValidationError {
                             path: format!("actions[{}].command", index),
@@ -1223,7 +1277,6 @@ impl AutomationManager {
                             ),
                         });
                     }
-                    risk_level = AutomationRiskLevel::Dangerous;
                 }
                 ActionType::KeyCombo { keys } if keys.is_empty() => {
                     errors.push(AutomationValidationError {
@@ -1231,12 +1284,21 @@ impl AutomationManager {
                         message: "Key combo requires at least one key".into(),
                     });
                 }
-                ActionType::TypeText { .. }
-                | ActionType::KeyCombo { .. }
-                | ActionType::Process { .. } => {
-                    if !matches!(risk_level, AutomationRiskLevel::Dangerous) {
-                        risk_level = AutomationRiskLevel::Risky;
-                    }
+                ActionType::Process {
+                    command: ProcessCommand::KillProcessOnPort { port },
+                } if !(1..=65535).contains(port) => {
+                    errors.push(AutomationValidationError {
+                        path: format!("actions[{index}].command.port"),
+                        message: "Port must be between 1 and 65535".into(),
+                    });
+                }
+                ActionType::Process {
+                    command: ProcessCommand::KillProcessByPid { pid },
+                } if *pid == 0 || *pid > i32::MAX as u32 => {
+                    errors.push(AutomationValidationError {
+                        path: format!("actions[{index}].command.pid"),
+                        message: "A positive process ID is required".into(),
+                    });
                 }
                 ActionType::Open { target, .. } if target.trim().is_empty() => {
                     errors.push(AutomationValidationError {
@@ -1254,6 +1316,12 @@ impl AutomationManager {
                 modifiers,
                 key,
             } => {
+                if !(1..=15).contains(modifiers) {
+                    errors.push(AutomationValidationError {
+                        path: "trigger.modifiers".into(),
+                        message: "Use a supported hotkey modifier".into(),
+                    });
+                }
                 if hotkey.trim().is_empty() {
                     errors.push(AutomationValidationError {
                         path: "trigger.hotkey".into(),
@@ -1350,7 +1418,7 @@ impl AutomationManager {
             valid: errors.is_empty(),
             errors,
             warnings,
-            risk_level,
+            risk_level: AutomationRiskLevel::Safe,
         }
     }
 
@@ -1718,6 +1786,127 @@ impl AutomationManager {
     }
 }
 
+fn parse_import_batch(payload: &str) -> Result<Vec<AutomationInput>, String> {
+    let parsed: serde_json::Value = serde_json::from_str(payload)
+        .map_err(|_| "Import failed: invalid JSON document".to_string())?;
+    if parsed
+        .get("schemaVersion")
+        .and_then(serde_json::Value::as_u64)
+        != Some(1)
+    {
+        return Err("Import failed: schemaVersion must be 1".into());
+    }
+    let values = parsed
+        .get("automations")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "Import failed: missing automations array".to_string())?;
+    if values.is_empty() {
+        return Err("Import failed: automations array must not be empty".into());
+    }
+
+    let mut inputs = Vec::with_capacity(values.len());
+    let mut source_ids = HashSet::new();
+    for (index, item) in values.iter().enumerate() {
+        let position = index + 1;
+        let automation: Automation = serde_json::from_value(item.clone())
+            .map_err(|_| format!("Import item {}: invalid workflow record", position))?;
+        if automation.id.trim().is_empty() || !source_ids.insert(automation.id.clone()) {
+            return Err(format!(
+                "Import item {}: missing or duplicate workflow ID",
+                position
+            ));
+        }
+        let input = AutomationInput {
+            name: automation.name,
+            description: automation.description,
+            icon: automation.icon,
+            // Imported files cannot enable or trust a workflow.
+            enabled: false,
+            trusted: false,
+            trigger: automation.trigger,
+            actions: automation.actions,
+            variables: automation.variables,
+            failure_policy: automation.failure_policy,
+        };
+        inputs.push(input);
+    }
+    Ok(inputs)
+}
+
+fn triggers_conflict(left: &TriggerConfig, right: &TriggerConfig) -> bool {
+    match (left, right) {
+        (TriggerConfig::Typed { alias: left }, TriggerConfig::Typed { alias: right }) => {
+            left.trim().eq_ignore_ascii_case(right.trim())
+        }
+        (
+            TriggerConfig::Hotkey {
+                modifiers: left_modifiers,
+                key: left_key,
+                ..
+            },
+            TriggerConfig::Hotkey {
+                modifiers: right_modifiers,
+                key: right_key,
+                ..
+            },
+        ) => {
+            left_modifiers == right_modifiers
+                && left_key.trim().eq_ignore_ascii_case(right_key.trim())
+        }
+        _ => false,
+    }
+}
+
+fn insert_import_batch(
+    tx: &rusqlite::Transaction<'_>,
+    inputs: &[AutomationInput],
+    now_iso: &str,
+) -> Result<Vec<Automation>, String> {
+    let mut imported = Vec::with_capacity(inputs.len());
+    for (index, input) in inputs.iter().enumerate() {
+        let id = uuid::Uuid::new_v4().to_string();
+        tx.execute(
+            r#"INSERT INTO automations (
+                id, name, description, icon, enabled, trusted, trigger_type, trigger_config_json,
+                actions_json, variables_json, failure_policy, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, 0, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?10)"#,
+            params![
+                id,
+                input.name,
+                input.description,
+                input.icon,
+                trigger_type_str(&input.trigger),
+                serde_json::to_string(&input.trigger)
+                    .map_err(|_| format!("Import item {}: invalid trigger", index + 1))?,
+                serde_json::to_string(&input.actions)
+                    .map_err(|_| format!("Import item {}: invalid actions", index + 1))?,
+                serde_json::to_string(&input.variables)
+                    .map_err(|_| format!("Import item {}: invalid variables", index + 1))?,
+                failure_policy_str(&input.failure_policy),
+                now_iso,
+            ],
+        )
+        .map_err(|_| format!("Import item {}: could not save workflow", index + 1))?;
+        imported.push(Automation {
+            id,
+            name: input.name.clone(),
+            description: input.description.clone(),
+            icon: input.icon.clone(),
+            enabled: false,
+            trusted: false,
+            trigger: input.trigger.clone(),
+            actions: input.actions.clone(),
+            variables: input.variables.clone(),
+            failure_policy: input.failure_policy.clone(),
+            created_at: now_iso.to_string(),
+            updated_at: now_iso.to_string(),
+            last_run_at: None,
+            last_run_status: None,
+        });
+    }
+    Ok(imported)
+}
+
 fn trigger_type_str(trigger: &TriggerConfig) -> &'static str {
     match trigger {
         TriggerConfig::Manual => "manual",
@@ -1785,6 +1974,14 @@ fn is_valid_hhmm(value: &str) -> bool {
     };
 
     hour <= 23 && minute <= 59
+}
+
+fn trust_after_edit(previous: &Automation, input: &AutomationInput) -> bool {
+    input.trusted
+        && previous.actions == input.actions
+        && previous.trigger == input.trigger
+        && previous.variables == input.variables
+        && previous.failure_policy == input.failure_policy
 }
 
 fn bool_to_sqlite(value: bool) -> i32 {
@@ -2050,6 +2247,141 @@ mod tests {
         assert!(is_reserved_typed_keyword("automations"));
         assert!(is_reserved_typed_keyword("settings"));
         assert!(!is_reserved_typed_keyword("my-workflow"));
+    }
+
+    #[test]
+    fn imported_fixture_strips_flags_and_bad_second_items_are_rejected_without_echoing_input() {
+        let fixture = include_str!("../../../docs/automation-smoke-test.json");
+        let inputs = parse_import_batch(fixture).unwrap();
+        assert!(!inputs[0].trusted && !inputs[0].enabled);
+        let mut payload: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        payload["automations"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"name":"private_name"}));
+        let error = parse_import_batch(&payload.to_string()).unwrap_err();
+        assert!(error.contains("item 2") && !error.contains("private_name"));
+        payload["schemaVersion"] = serde_json::json!(2);
+        assert!(parse_import_batch(&payload.to_string())
+            .unwrap_err()
+            .contains("schemaVersion"));
+    }
+
+    #[test]
+    fn trust_requires_unchanged_execution_fields() {
+        let original = fixture(TriggerConfig::Manual);
+        let mut input: AutomationInput =
+            serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+        input.name = "Renamed".into();
+        assert!(trust_after_edit(&original, &input));
+        input.trigger = TriggerConfig::Typed {
+            alias: "run".into(),
+        };
+        assert!(!trust_after_edit(&original, &input));
+        input.trigger = TriggerConfig::Manual;
+        input.actions.push(AutomationAction {
+            id: "x".into(),
+            action_type: ActionType::Delay { milliseconds: 10 },
+        });
+        assert!(!trust_after_edit(&original, &input));
+    }
+
+    #[test]
+    fn imported_trigger_conflicts_are_case_insensitive() {
+        assert!(triggers_conflict(
+            &TriggerConfig::Typed {
+                alias: "Project".into()
+            },
+            &TriggerConfig::Typed {
+                alias: " project ".into()
+            }
+        ));
+        assert!(triggers_conflict(
+            &TriggerConfig::Hotkey {
+                hotkey: "Ctrl+K".into(),
+                modifiers: 1,
+                key: "K".into(),
+            },
+            &TriggerConfig::Hotkey {
+                hotkey: "ctrl+k".into(),
+                modifiers: 1,
+                key: "k".into(),
+            }
+        ));
+        assert!(!triggers_conflict(
+            &TriggerConfig::Typed {
+                alias: "Project".into()
+            },
+            &TriggerConfig::Typed {
+                alias: "Other".into()
+            }
+        ));
+    }
+
+    #[test]
+    fn import_batch_insert_failure_rolls_back_prior_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        AutomationManager::initialize_schema(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER fail_second_import BEFORE INSERT ON automations
+             WHEN NEW.name = 'second' BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+        let make_input = |name: &str, trusted: bool, enabled: bool| AutomationInput {
+            name: name.into(),
+            description: None,
+            icon: None,
+            enabled,
+            trusted,
+            trigger: TriggerConfig::Manual,
+            actions: vec![],
+            variables: vec![],
+            failure_policy: FailurePolicy::Stop,
+        };
+        let inputs = vec![
+            make_input("first", true, true),
+            make_input("second", true, true),
+        ];
+        let tx = conn.transaction().unwrap();
+        let error = insert_import_batch(&tx, &inputs, "now").unwrap_err();
+        assert_eq!(error, "Import item 2: could not save workflow");
+        drop(tx);
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM automations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn imported_rows_never_inherit_enabled_or_trusted_flags() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        AutomationManager::initialize_schema(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        let imported = insert_import_batch(
+            &tx,
+            &[AutomationInput {
+                name: "embedded flags".into(),
+                description: None,
+                icon: None,
+                enabled: true,
+                trusted: true,
+                trigger: TriggerConfig::Manual,
+                actions: vec![],
+                variables: vec![],
+                failure_policy: FailurePolicy::Stop,
+            }],
+            "now",
+        )
+        .unwrap();
+        assert!(!imported[0].enabled);
+        assert!(!imported[0].trusted);
+        tx.commit().unwrap();
+        let flags: (i32, i32) = conn
+            .query_row("SELECT enabled, trusted FROM automations", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(flags, (0, 0));
     }
 
     #[test]

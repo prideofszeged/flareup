@@ -56,8 +56,8 @@
 			"name": "Workflow preview and batch import",
 			"description": "Preview drafts without side effects and validate imports before writing.",
 			"dependencies": ["feat-006"],
-			"status": "not-started",
-			"evidence": "The existing importer disables imported workflows and clears trust."
+			"status": "in-progress",
+			"evidence": "Read-only draft preview, runtime approval checks, trust invalidation and transactional import on codex/workflow-preview-and-safe-import. See progress.md for verification."
 		},
 		{
 			"id": "feat-008",

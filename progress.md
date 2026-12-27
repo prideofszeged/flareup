@@ -74,3 +74,11 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Both targeted UI suites passed 43 tests. Full local `./init.sh` passed type checks, lint and 67 frontend tests. Rust formatting passed. Native verification and installation run in [PR #9](https://github.com/prideofszeged/flareup/pull/9). Keep the PR open for review.
 - At `6872ab90`, [151 Rust and 67 frontend tests](https://github.com/prideofszeged/flareup/actions/runs/52004317420) passed. The [installed package](https://github.com/prideofszeged/flareup/actions/runs/52004317392) preserved the workflow and approval across a shortcut conflict, accepted all four concurrent command requests and completed both simultaneous schedules exactly once.
 - Review of the editor found a separate mismatch with Rust's saved schedule format. Interval, daily and weekly triggers all reopened as manual in three new failing tests. The editor now preserves the trigger and its values on save. The three regressions pass, and local `./init.sh` passed 70 frontend tests, lint and type checks.
+
+## Workflow preview and batch import
+
+- Based on PR #9 at `9b72d7ce`. The baseline passed 70 frontend tests. The new branch keeps that PR separate.
+- Open Automations, edit a step and press Ctrl+Shift+P to preview. Optional samples stay in the editor. The Rust inspector shares the live parser and approval rules. Shell variables and earlier results remain symbolic. Editing steps, variables, failure policy or triggers clears trust on save.
+- Import checks schema version 1, every workflow, placeholders, source IDs and conflicting triggers. One SQLite transaction assigns fresh IDs and forces every row disabled and untrusted. Tests cover the smoke fixture, malformed records and rollback on a failed second insert.
+- Interactive runs require approval before resolving shell variables and before high-impact actions. Scheduled and local-command runs cannot prompt. The package regression checks two simultaneous successful schedules and one blocked shell variable with a single failed step and no marker file.
+- Local `./init.sh` passed type checks, lint and 74 frontend tests. The local Cargo cache cannot supply the locked dependencies. Use GitHub Actions for native tests and the isolated Debian package check. Desktop confirmation and focus checks on Cinnamon and Wayland remain open.

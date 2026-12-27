@@ -6,7 +6,7 @@ Updated 2026-12-26 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md
 
 [PR #8](https://github.com/prideofszeged/flareup/pull/8) landed on `main` at `8aed01c9`. Firefox Snap launch and Quick Kill typing were confirmed on Cinnamon X11. The merged tree passed 55 frontend and 127 Rust tests, plus Debian installation and reinstallation. The launcher now uses desktop entry IDs and GIO, offers refresh and retry, and explicitly focuses primary search fields. The package job took 3m 24s with warm caches on the PR and 7m 49s on the merge with cold caches.
 
-The next milestone is to run a named action reliably from the keyboard or a local client and see what happened. VoiceDesk will be the first client.
+[PR #9](https://github.com/prideofszeged/flareup/pull/9) adds reliable triggers and the local command interface. The workflow preview and safe import branch builds on that work. Next up are editable starters for opening a project and copying a download path. VoiceDesk remains the first planned client.
 
 ## P0 — Dependable execution and local commands
 

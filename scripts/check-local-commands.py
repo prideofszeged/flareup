@@ -37,6 +37,7 @@ def check(profile):
     entry = data / "applications/fixture.desktop"
     entry.parent.mkdir(parents=True)
     marker = profile / "launched"
+    blocked_marker = profile / "unexpected-shell"
     entry.write_text("[Desktop Entry]\nType=Application\nName=Fixture\n"
                      f"Exec=/usr/bin/touch {marker}\n")
     original = entry.read_bytes()
@@ -106,9 +107,13 @@ def check(profile):
                 ("clash", {"hotkey": {"hotkey": "Ctrl+Alt+L", "modifiers": 3, "key": "KeyL"}}),
                 ("same-time-a", simultaneous),
                 ("same-time-b", simultaneous),
+                ("needs-approval", simultaneous),
                 ("shortcut", {"hotkey": {"hotkey": "Ctrl+Alt+J", "modifiers": 3, "key": "KeyJ"}}),
             ]:
                 actions = [{"id": "s", "actionType": {"delay": {"milliseconds": 25}}}]
+                if key == "needs-approval":
+                    command = "{shell:/usr/bin/touch " + str(blocked_marker) + "}"
+                    actions = [{"id": "s", "actionType": {"hud": {"title": command}}}]
                 if key == "group":
                     actions = [
                         {"id": "pause", "actionType": {"delay": {"milliseconds": 1500}}},
@@ -186,11 +191,18 @@ def check(profile):
                      "concurrent local runs on a workflow with a busy hotkey")
             print("PASS: startup clash preserves approval, enabled state and four concurrent CLI runs")
 
-            def both_scheduled():
+            def schedules_finished():
                 rows = db.execute("SELECT automation_id,status FROM automation_runs WHERE trigger_source='schedule' ORDER BY automation_id").fetchall()
-                return rows == [("same-time-a", "Succeeded"), ("same-time-b", "Succeeded")]
+                return rows == [("needs-approval", "Failed"), ("same-time-a", "Succeeded"),
+                                ("same-time-b", "Succeeded")]
 
-            wait_for(both_scheduled, "both schedules at the same instant")
+            wait_for(schedules_finished, "two simultaneous successes and one blocked schedule")
+            steps = db.execute("""SELECT s.status FROM automation_run_steps s
+                                  JOIN automation_runs r ON r.id=s.run_id
+                                  WHERE r.automation_id='needs-approval'""").fetchall()
+            assert steps == [("Failed",)], steps
+            assert not blocked_marker.exists()
+            print("PASS: scheduled shell variable blocked before execution with one failed step")
             print("PASS: simultaneous schedules each produced one successful run")
 
             # Approve the group alone. Changing a nested app must invalidate it,

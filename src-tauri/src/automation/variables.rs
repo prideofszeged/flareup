@@ -3,10 +3,21 @@ use std::time::Duration;
 
 const SHELL_VARIABLE_TIMEOUT_MS: u64 = 10_000;
 
-pub async fn resolve_variables(
-    text: &str,
-    context: &AutomationRunContext,
-) -> Result<String, String> {
+// Parsing is deliberately pure. Preview and execution share brace escaping,
+// nesting rules and variable names. Only the live resolver can launch Bash.
+#[derive(Debug, PartialEq)]
+pub(super) enum Part {
+    Literal(String),
+    Reference(String),
+}
+
+pub(super) fn step_reference(expression: &str) -> Option<(&str, &str)> {
+    let (id, field) = expression.strip_prefix("step.")?.rsplit_once('.')?;
+    (!id.is_empty() && matches!(field, "stdout" | "stderr" | "exitCode")).then_some((id, field))
+}
+
+pub(super) fn parse(text: &str) -> Result<Vec<Part>, String> {
+    let mut parts = Vec::new();
     let mut result = String::new();
     let chars: Vec<char> = text.chars().collect();
     let len = chars.len();
@@ -35,123 +46,100 @@ pub async fn resolve_variables(
                 return Err("Unclosed variable brace".to_string());
             }
             let var_expr: String = chars[start..j - 1].iter().collect();
-            let resolved = resolve_single(&var_expr, context).await?;
-            result.push_str(&resolved);
+            if !matches!(
+                var_expr.as_str(),
+                "input" | "clipboard" | "selection" | "date" | "time" | "download.latest.path"
+            ) && step_reference(&var_expr).is_none()
+                && !var_expr
+                    .strip_prefix("shell:")
+                    .is_some_and(|cmd| !cmd.trim().is_empty())
+            {
+                return Err(
+                    "Unknown or empty variable. Use double braces for literal text.".into(),
+                );
+            }
+            if !result.is_empty() {
+                parts.push(Part::Literal(std::mem::take(&mut result)));
+            }
+            parts.push(Part::Reference(var_expr));
             i = j;
         } else {
             result.push(chars[i]);
             i += 1;
         }
     }
+    if !result.is_empty() {
+        parts.push(Part::Literal(result));
+    }
+    Ok(parts)
+}
 
+pub async fn resolve_variables(
+    text: &str,
+    context: &AutomationRunContext,
+) -> Result<String, String> {
+    let mut result = String::new();
+    for part in parse(text)? {
+        match part {
+            Part::Literal(text) => result.push_str(&text),
+            Part::Reference(expr) => result.push_str(&resolve_single(&expr, context).await?),
+        }
+    }
     Ok(result)
 }
 
 async fn resolve_single(expr: &str, context: &AutomationRunContext) -> Result<String, String> {
+    if let Some((id, field)) = step_reference(expr) {
+        let step = context
+            .step_outputs
+            .get(id)
+            .ok_or("The referenced step did not produce a result")?;
+        return match field {
+            "stdout" => step.stdout.clone(),
+            "stderr" => step.stderr.clone(),
+            _ => step.exit_code.map(|code| code.to_string()),
+        }
+        .ok_or_else(|| "The requested step output is unavailable".into());
+    }
+    if let Some(cmd) = expr.strip_prefix("shell:") {
+        if !context.trusted {
+            return Err("Shell variables require a trusted workflow".into());
+        }
+        let mut command = tokio::process::Command::new("bash");
+        command.args(["-lc", cmd]).kill_on_drop(true);
+        let output = tokio::time::timeout(
+            Duration::from_millis(SHELL_VARIABLE_TIMEOUT_MS),
+            command.output(),
+        )
+        .await
+        .map_err(|_| "Shell variable timed out")?
+        .map_err(|_| "Could not start shell variable")?;
+        if !output.status.success() {
+            return Err("Shell variable failed".into());
+        }
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
+    }
     match expr {
-        "input" => Ok(context.input.clone().unwrap_or_default()),
-        "clipboard" => Ok(context.clipboard.clone().unwrap_or_default()),
-        "selection" => Ok(context.selection.clone().unwrap_or_default()),
+        "input" => context
+            .input
+            .clone()
+            .ok_or_else(|| "Workflow input is missing".into()),
+        "clipboard" => context
+            .clipboard
+            .clone()
+            .ok_or_else(|| "Clipboard text is unavailable".into()),
+        "selection" => context
+            .selection
+            .clone()
+            .ok_or_else(|| "Select some text before running".into()),
         "date" => Ok(context.date.clone()),
         "time" => Ok(context.time.clone()),
-        "download.latest.path" => Ok(context.latest_download_path.clone().unwrap_or_default()),
-        other => {
-            if let Some(rest) = other.strip_prefix("step.") {
-                if let Some(dot_stdout) = rest.strip_suffix(".stdout") {
-                    let action_id = dot_stdout;
-                    return Ok(context
-                        .step_outputs
-                        .get(action_id)
-                        .and_then(|o| o.stdout.clone())
-                        .unwrap_or_default());
-                }
-                if let Some(dot_stderr) = rest.strip_suffix(".stderr") {
-                    let action_id = dot_stderr;
-                    return Ok(context
-                        .step_outputs
-                        .get(action_id)
-                        .and_then(|o| o.stderr.clone())
-                        .unwrap_or_default());
-                }
-                if let Some(dot_exit) = rest.strip_suffix(".exitCode") {
-                    let action_id = dot_exit;
-                    return Ok(context
-                        .step_outputs
-                        .get(action_id)
-                        .and_then(|o| o.exit_code.map(|c| c.to_string()))
-                        .unwrap_or_default());
-                }
-                return Err(format!("Unknown step variable: {}", other));
-            }
-            if let Some(cmd) = other.strip_prefix("shell:") {
-                if !context.trusted {
-                    tracing::warn!(
-                        target: "automation",
-                        automation_id = %context.automation_id,
-                        run_id = %context.run_id,
-                        shell_variable = %cmd,
-                        "Blocked untrusted shell variable resolution"
-                    );
-                    return Err(format!(
-                        "Shell variable '{}' requires trusted automation or confirmation",
-                        cmd
-                    ));
-                }
-
-                tracing::debug!(
-                    target: "automation",
-                    automation_id = %context.automation_id,
-                    run_id = %context.run_id,
-                    shell_variable = %cmd,
-                    timeout_ms = SHELL_VARIABLE_TIMEOUT_MS,
-                    "Resolving shell variable"
-                );
-
-                let mut command = tokio::process::Command::new("bash");
-                command.args(["-lc", cmd]);
-                command.kill_on_drop(true);
-
-                let output = tokio::time::timeout(
-                    Duration::from_millis(SHELL_VARIABLE_TIMEOUT_MS),
-                    command.output(),
-                )
-                .await
-                .map_err(|_| {
-                    format!(
-                        "Shell variable '{}' timed out after {}ms",
-                        cmd, SHELL_VARIABLE_TIMEOUT_MS
-                    )
-                })?
-                .map_err(|e| format!("Failed to execute shell variable '{}': {}", cmd, e))?;
-
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    tracing::warn!(
-                        target: "automation",
-                        automation_id = %context.automation_id,
-                        run_id = %context.run_id,
-                        shell_variable = %cmd,
-                        stderr = %stderr.trim(),
-                        "Shell variable failed"
-                    );
-                    return Err(format!(
-                        "Shell variable '{}' failed: {}",
-                        cmd,
-                        stderr.trim()
-                    ));
-                }
-
-                tracing::debug!(
-                    target: "automation",
-                    automation_id = %context.automation_id,
-                    run_id = %context.run_id,
-                    shell_variable = %cmd,
-                    "Shell variable resolved successfully"
-                );
-                return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
-            }
-            Err(format!("Unknown variable: {}", other))
-        }
+        "download.latest.path" => context
+            .latest_download_path
+            .clone()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "No current download is available".into()),
+        _ => Err("Unknown variable".into()),
     }
 }
 
@@ -245,6 +233,22 @@ mod tests {
                 .unwrap(),
             "0"
         );
+    }
+
+    #[tokio::test]
+    async fn missing_inputs_never_silently_clear_a_destination() {
+        let mut ctx = make_context();
+        ctx.latest_download_path = None;
+        assert!(resolve_variables("{download.latest.path}", &ctx)
+            .await
+            .is_err());
+        assert!(resolve_variables("{step.missing.stdout}", &ctx)
+            .await
+            .is_err());
+        let error = resolve_variables("{shell:echo private_value}", &ctx)
+            .await
+            .unwrap_err();
+        assert!(!error.contains("private_value"));
     }
 
     #[tokio::test]
