@@ -835,6 +835,7 @@ pub fn run() {
             automation::commands::automation_export,
             automation::commands::automation_import,
             automation::commands::automation_validate,
+            automation::commands::automation_preview,
         ])
         .setup(|app| {
             let app_handle = app.handle().clone();

@@ -15,10 +15,23 @@ use tauri_plugin_opener::{open_path, open_url};
 
 pub async fn execute_action(
     app_handle: &tauri::AppHandle,
+    template: &ActionType,
     action: &ActionType,
+    trusted: bool,
+    allow_confirmation_dialog: bool,
     approved_apps: Option<&AppRevisions>,
 ) -> Result<StepOutput, String> {
     let runtime = automation_runtime_settings(app_handle);
+    // A variable can resolve to a desktop entry, but only a literal desktop
+    // entry in the saved draft is eligible to skip the application prompt.
+    if super::preview::requires_confirmation(template, trusted, runtime.confirm_apps)
+        || super::preview::requires_confirmation(action, trusted, runtime.confirm_apps)
+    {
+        if !allow_confirmation_dialog {
+            return Err("Confirmation required; workflow blocked".to_string());
+        }
+        confirm_action(app_handle, action).await?;
+    }
     tracing::debug!(
         target: "automation",
         action_type = %action_type_name(action),
@@ -32,10 +45,9 @@ pub async fn execute_action(
             command,
             cwd,
             timeout_ms,
-            confirm_before_run,
+            confirm_before_run: _,
         } => {
             execute_shell(
-                app_handle,
                 command,
                 cwd.as_deref(),
                 effective_shell_timeout(
@@ -43,23 +55,13 @@ pub async fn execute_action(
                     runtime.default_shell_timeout_ms,
                     runtime.max_shell_timeout_ms,
                 ),
-                *confirm_before_run || runtime.confirm_shell_actions_by_default,
             )
             .await
         }
         ActionType::Open {
             target,
             target_type,
-        } => {
-            execute_open(
-                app_handle,
-                target,
-                target_type,
-                runtime.confirm_process_actions_by_default,
-                approved_apps,
-            )
-            .await
-        }
+        } => execute_open(target, target_type, approved_apps).await,
         ActionType::ClipboardSet { text } => execute_clipboard_set(text).await,
         ActionType::ClipboardAppend { text } => execute_clipboard_append(text).await,
         ActionType::Hud { title } => execute_hud(app_handle, title).await,
@@ -67,14 +69,121 @@ pub async fn execute_action(
             execute_flare_command(app_handle, command_id, args.as_ref()).await
         }
         ActionType::Window { command } => execute_window_command(command).await,
-        ActionType::Process { command } => {
-            execute_process_command(
-                app_handle,
-                command,
-                runtime.confirm_process_actions_by_default,
-            )
-            .await
+        ActionType::Process { command } => execute_process_command(command).await,
+    }
+}
+
+pub fn action_requires_confirmation(
+    app_handle: &tauri::AppHandle,
+    action: &ActionType,
+    trusted: bool,
+) -> bool {
+    let runtime = automation_runtime_settings(app_handle);
+    super::preview::requires_confirmation(action, trusted, runtime.confirm_apps)
+}
+
+pub async fn confirm_shell_variables(
+    app_handle: &tauri::AppHandle,
+    commands: &[String],
+) -> Result<(), String> {
+    if commands.is_empty() {
+        return Ok(());
+    }
+    let app = app_handle.clone();
+    let listed = commands
+        .iter()
+        .map(|command| format!("• {}", command))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let proceed = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .message(format!(
+                "This workflow needs to run these shell commands to resolve values:\n\n{}\n\nContinue?",
+                listed
+            ))
+            .title("Confirm Shell Variable Resolution")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Resolve".to_string(),
+                "Cancel".to_string(),
+            ))
+            .blocking_show()
+    })
+    .await
+    .map_err(|_| "Confirmation prompt failed; workflow blocked".to_string())?;
+    confirmation_result(proceed)
+}
+
+async fn confirm_action(app_handle: &tauri::AppHandle, action: &ActionType) -> Result<(), String> {
+    let effect = super::preview::effect(action);
+    let details = action_review_details(action);
+    let app = app_handle.clone();
+    let proceed = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .message(format!(
+                "This workflow will {}.\n\n{}\n\nContinue?",
+                effect, details
+            ))
+            .title("Confirm Automation Action")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "Continue".to_string(),
+                "Cancel".to_string(),
+            ))
+            .blocking_show()
+    })
+    .await
+    .map_err(|_| "Confirmation prompt failed; workflow blocked".to_string())?;
+    confirmation_result(proceed)
+}
+
+fn confirmation_result(proceed: bool) -> Result<(), String> {
+    if proceed {
+        Ok(())
+    } else {
+        Err("Confirmation declined; workflow blocked".to_string())
+    }
+}
+
+fn action_review_details(action: &ActionType) -> String {
+    match action {
+        ActionType::TypeText { text } => format!("Text:\n{}", text),
+        ActionType::KeyCombo { keys } => format!("Keys: {}", keys.join(" + ")),
+        ActionType::Shell {
+            command,
+            cwd,
+            timeout_ms,
+            ..
+        } => format!(
+            "Command:\n{}\n\nWorking directory: {}\nTimeout: {} ms",
+            command,
+            cwd.as_deref().unwrap_or("default"),
+            timeout_ms
+        ),
+        ActionType::Open {
+            target,
+            target_type,
+        } => format!(
+            "Target type: {}\nTarget: {}",
+            target_type_name(target_type),
+            target
+        ),
+        ActionType::Process { command } => match command {
+            ProcessCommand::KillProcessByPid { pid } => format!("Process ID: {pid}"),
+            ProcessCommand::KillProcessOnPort { port } => format!("Port: {port}"),
+        },
+        ActionType::ClipboardSet { text } | ActionType::ClipboardAppend { text } => {
+            format!("Text:\n{}", text)
         }
+        ActionType::FlareCommand { command_id, args } => format!(
+            "Command: {command_id}\nArguments: {}",
+            args.as_ref()
+                .map(|args| serde_json::to_string_pretty(args).unwrap_or_default())
+                .unwrap_or_else(|| "none".into())
+        ),
+        ActionType::Hud { title } => format!("Title: {}", title),
+        ActionType::Delay { milliseconds } => format!("Delay: {milliseconds} ms"),
+        ActionType::Window { command } => format!("Command: {command:?}"),
     }
 }
 
@@ -153,32 +262,12 @@ async fn execute_delay(milliseconds: u32) -> Result<StepOutput, String> {
     })
 }
 
-pub async fn execute_shell(
-    app_handle: &tauri::AppHandle,
+async fn execute_shell(
     command: &str,
     cwd: Option<&str>,
     timeout_ms: u32,
-    confirm_before_run: bool,
 ) -> Result<StepOutput, String> {
-    tracing::debug!(
-        target: "automation",
-        timeout_ms,
-        cwd = ?cwd,
-        confirm_before_run,
-        command_preview = %preview_text(command, 220),
-        "Starting shell automation action"
-    );
-    if confirm_before_run {
-        let confirmed = confirm_shell_command(app_handle, command).await?;
-        if !confirmed {
-            tracing::info!(
-                target: "automation",
-                command_preview = %preview_text(command, 220),
-                "Shell automation action cancelled by user"
-            );
-            return Err("Shell command cancelled by user".to_string());
-        }
-    }
+    tracing::debug!(target: "automation", timeout_ms, has_cwd = cwd.is_some(), "Starting shell automation action");
 
     let start = Instant::now();
     let mut cmd = tokio::process::Command::new("bash");
@@ -229,7 +318,6 @@ pub async fn execute_shell(
             tracing::warn!(
                 target: "automation",
                 timeout_ms,
-                command_preview = %preview_text(command, 220),
                 "Shell automation action timed out"
             );
             Err("Shell command timed out".to_string())
@@ -237,65 +325,19 @@ pub async fn execute_shell(
     }
 }
 
-async fn confirm_shell_command(
-    app_handle: &tauri::AppHandle,
-    command: &str,
-) -> Result<bool, String> {
-    let app = app_handle.clone();
-    let preview = if command.chars().count() > 220 {
-        let shortened: String = command.chars().take(220).collect();
-        format!("{}\n…", shortened)
-    } else {
-        command.to_string()
-    };
-
-    tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .message(format!(
-                "This automation is about to run a risky shell command:\n\n{}\n\nRun it?",
-                preview
-            ))
-            .title("Confirm Shell Command")
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Run".to_string(),
-                "Cancel".to_string(),
-            ))
-            .blocking_show()
-    })
-    .await
-    .map_err(|e| format!("Failed to show shell confirmation dialog: {}", e))
-}
-
 async fn execute_open(
-    app_handle: &tauri::AppHandle,
     target: &str,
     target_type: &TargetType,
-    confirm_app_launches: bool,
     approved_apps: Option<&AppRevisions>,
 ) -> Result<StepOutput, String> {
     let start = Instant::now();
-    tracing::debug!(
-        target: "automation",
-        target = %target,
-        target_type = %target_type_name(target_type),
-        confirm_app_launches,
-        "Starting open automation action"
-    );
+    tracing::debug!(target: "automation", target_type = %target_type_name(target_type), "Starting open automation action");
     match target_type {
         TargetType::Url => open_url(target, None::<String>).map_err(|e| e.to_string())?,
         TargetType::File | TargetType::Folder => {
             open_path(target, None::<String>).map_err(|e| e.to_string())?
         }
         TargetType::App => {
-            if confirm_app_launches && !confirm_app_launch(app_handle, target).await? {
-                tracing::info!(
-                    target: "automation",
-                    target = %target,
-                    "App launch automation action cancelled by user"
-                );
-                return Err("App launch cancelled by user".to_string());
-            }
             if let Some(apps) = approved_apps {
                 let revision = apps
                     .get(target)
@@ -320,7 +362,6 @@ async fn execute_open(
 
     tracing::debug!(
         target: "automation",
-        target = %target,
         target_type = %target_type_name(target_type),
         duration_ms = start.elapsed().as_millis() as u64,
         "Open automation action completed"
@@ -332,33 +373,6 @@ async fn execute_open(
         exit_code: Some(0),
         duration_ms: Some(start.elapsed().as_millis() as u64),
     })
-}
-
-async fn confirm_app_launch(app_handle: &tauri::AppHandle, target: &str) -> Result<bool, String> {
-    let app = app_handle.clone();
-    let preview = if target.chars().count() > 220 {
-        let shortened: String = target.chars().take(220).collect();
-        format!("{}\n…", shortened)
-    } else {
-        target.to_string()
-    };
-
-    tokio::task::spawn_blocking(move || {
-        app.dialog()
-            .message(format!(
-                "This automation is about to launch an application:\n\n{}\n\nRun it?",
-                preview
-            ))
-            .title("Confirm App Launch")
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Launch".to_string(),
-                "Cancel".to_string(),
-            ))
-            .blocking_show()
-    })
-    .await
-    .map_err(|e| format!("Failed to show app launch confirmation dialog: {}", e))
 }
 
 async fn execute_clipboard_set(text: &str) -> Result<StepOutput, String> {
@@ -402,7 +416,7 @@ async fn execute_clipboard_append(text: &str) -> Result<StepOutput, String> {
 
 async fn execute_hud(app_handle: &tauri::AppHandle, title: &str) -> Result<StepOutput, String> {
     let start = Instant::now();
-    tracing::debug!(target: "automation", title = %title, "Showing automation HUD");
+    tracing::debug!(target: "automation", "Showing automation HUD");
     show_hud_window(app_handle, title.to_string())?;
 
     Ok(StepOutput {
@@ -490,58 +504,23 @@ async fn execute_window_command(command: &WindowCommand) -> Result<StepOutput, S
     })
 }
 
-async fn execute_process_command(
-    app_handle: &tauri::AppHandle,
-    command: &ProcessCommand,
-    confirm_before_run: bool,
-) -> Result<StepOutput, String> {
+async fn execute_process_command(command: &ProcessCommand) -> Result<StepOutput, String> {
     let start = Instant::now();
-    tracing::debug!(
-        target: "automation",
-        command = ?command,
-        confirm_before_run,
-        "Executing automation process command"
-    );
-    if confirm_before_run {
-        let confirmation = match command {
-            ProcessCommand::KillProcessByPid { pid } => {
-                format!("Kill process with PID {}?", pid)
-            }
-            ProcessCommand::KillProcessOnPort { port } => {
-                format!("Kill process currently using port {}?", port)
-            }
-        };
-
-        let app = app_handle.clone();
-        let proceed = tokio::task::spawn_blocking(move || {
-            app.dialog()
-                .message(confirmation)
-                .title("Confirm Process Action")
-                .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom(
-                    "Kill".to_string(),
-                    "Cancel".to_string(),
-                ))
-                .blocking_show()
-        })
-        .await
-        .map_err(|e| format!("Failed to show process confirmation dialog: {}", e))?;
-        if !proceed {
-            tracing::info!(
-                target: "automation",
-                command = ?command,
-                "Process automation action cancelled by user"
-            );
-            return Err("Process action cancelled by user".to_string());
-        }
-    }
+    tracing::debug!(target: "automation", "Executing automation process command");
 
     match command {
         ProcessCommand::KillProcessByPid { pid } => {
+            if *pid == 0 || *pid > i32::MAX as u32 {
+                return Err("Invalid process ID".into());
+            }
             process_management::process_kill(*pid, KillSignal::Soft).await?
         }
         ProcessCommand::KillProcessOnPort { port } => {
-            process_management::port_kill_process(*port as u16, KillSignal::Soft).await?
+            let port = u16::try_from(*port)
+                .ok()
+                .filter(|value| *value > 0)
+                .ok_or("Invalid port")?;
+            process_management::port_kill_process(port, KillSignal::Soft).await?
         }
     }
 
@@ -557,8 +536,7 @@ async fn execute_process_command(
 struct AutomationRuntimeSettings {
     default_shell_timeout_ms: u32,
     max_shell_timeout_ms: u32,
-    confirm_shell_actions_by_default: bool,
-    confirm_process_actions_by_default: bool,
+    confirm_apps: bool,
 }
 
 fn automation_runtime_settings(app_handle: &tauri::AppHandle) -> AutomationRuntimeSettings {
@@ -568,8 +546,7 @@ fn automation_runtime_settings(app_handle: &tauri::AppHandle) -> AutomationRunti
                 default_shell_timeout_ms: settings.automation_default_shell_timeout_ms.max(1)
                     as u32,
                 max_shell_timeout_ms: settings.automation_max_shell_timeout_ms.max(1) as u32,
-                confirm_shell_actions_by_default: settings.automation_confirm_shell_by_default,
-                confirm_process_actions_by_default: settings.automation_confirm_process_by_default,
+                confirm_apps: settings.automation_confirm_process_by_default,
             };
         }
     }
@@ -577,8 +554,7 @@ fn automation_runtime_settings(app_handle: &tauri::AppHandle) -> AutomationRunti
     AutomationRuntimeSettings {
         default_shell_timeout_ms: 30_000,
         max_shell_timeout_ms: 600_000,
-        confirm_shell_actions_by_default: true,
-        confirm_process_actions_by_default: true,
+        confirm_apps: true,
     }
 }
 
@@ -688,18 +664,9 @@ fn target_type_name(target_type: &TargetType) -> &'static str {
     }
 }
 
-fn preview_text(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-
-    let shortened: String = text.chars().take(max_chars).collect();
-    format!("{}\n…", shortened)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::truncate_64k;
+    use super::{confirmation_result, truncate_64k};
 
     #[test]
     fn truncate_64k_preserves_utf8_boundaries() {
@@ -707,6 +674,15 @@ mod tests {
         let truncated = truncate_64k(value);
         assert!(truncated.is_char_boundary(truncated.len()));
         assert_eq!(truncated.len(), 65_535);
+    }
+
+    #[test]
+    fn declined_confirmation_returns_a_blocking_error() {
+        assert_eq!(
+            confirmation_result(false),
+            Err("Confirmation declined; workflow blocked".to_string())
+        );
+        assert_eq!(confirmation_result(true), Ok(()));
     }
 }
 

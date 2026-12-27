@@ -13,6 +13,7 @@
 		type AutomationRun,
 		type AutomationRunSummary,
 		type AutomationSummary,
+		type AutomationPreviewResult,
 		type AutomationValidationResult,
 		automationToInput
 	} from '$lib/automations.svelte';
@@ -107,6 +108,28 @@
 	let showAdvancedJson = $state(false);
 
 	let validationResult = $state<AutomationValidationResult | null>(null);
+	let previewResult = $state<AutomationPreviewResult | null>(null);
+	let previewError = $state<string | null>(null);
+	let previewBusy = $state(false);
+	let previewPanel: HTMLElement;
+	let previewOrigin: HTMLElement | null = null;
+	let sampleInput = $state('');
+	let sampleClipboard = $state('');
+	let sampleSelection = $state('');
+	let sampleLatestDownloadPath = $state('');
+	function resetSamples() {
+		sampleInput = '';
+		sampleClipboard = '';
+		sampleSelection = '';
+		sampleLatestDownloadPath = '';
+	}
+	let previewRequestId = 0;
+	let observedPreviewFingerprint = '';
+	let observedExecutionFingerprint = '';
+	let savedExecutionFingerprint = $state('');
+	const trustNeedsSave = $derived(
+		!!selectedAutomation && savedExecutionFingerprint !== executionFingerprint()
+	);
 	let showImportExport = $state(false);
 	let importExportJson = $state('');
 
@@ -123,13 +146,8 @@
 		'{download.latest.path}'
 	] as const;
 
-	function draftFingerprint(): string {
+	function executionFingerprint(): string {
 		return JSON.stringify({
-			name,
-			description,
-			icon,
-			enabled,
-			trusted,
 			failurePolicy,
 			triggerKind,
 			hotkeyDisplay,
@@ -145,7 +163,42 @@
 		});
 	}
 
+	function draftFingerprint(): string {
+		return JSON.stringify([name, description, icon, enabled, trusted, executionFingerprint()]);
+	}
+
 	const isDraftDirty = $derived(!!selectedAutomation && draftFingerprint() !== savedFingerprint);
+	const previewFingerprint = $derived(
+		JSON.stringify([
+			selectedId,
+			draftFingerprint(),
+			sampleInput,
+			sampleClipboard,
+			sampleSelection,
+			sampleLatestDownloadPath
+		])
+	);
+
+	$effect(() => {
+		const current = previewFingerprint;
+		if (observedPreviewFingerprint && current !== observedPreviewFingerprint) {
+			previewResult = null;
+			previewError = null;
+			previewBusy = false;
+			previewRequestId += 1;
+		}
+		observedPreviewFingerprint = current;
+	});
+
+	$effect(() => {
+		const current = executionFingerprint();
+		if (observedExecutionFingerprint && current !== observedExecutionFingerprint && trusted) {
+			trusted = false;
+			statusMessage =
+				'Editing this workflow cleared trust. Save your changes, then review and approve the saved workflow.';
+		}
+		observedExecutionFingerprint = current;
+	});
 
 	const selectedSummary = $derived(
 		automationsStore.automations.find((item) => item.id === selectedId)
@@ -233,7 +286,7 @@
 			command: '',
 			cwd: '',
 			timeoutMs: defaultShellTimeout,
-			confirmBeforeRun: settingsStore.settings.automationConfirmShellByDefault,
+			confirmBeforeRun: true,
 			target: '',
 			targetType: 'url',
 			hudTitle: 'Done',
@@ -624,6 +677,8 @@
 		parseTrigger(input.trigger);
 		parseActions(input.actions);
 		variablesJson = JSON.stringify(input.variables, null, 2);
+		observedExecutionFingerprint = executionFingerprint();
+		savedExecutionFingerprint = observedExecutionFingerprint;
 		validationResult = null;
 	}
 
@@ -696,6 +751,7 @@
 	async function loadAutomation(id: string) {
 		clearMessages();
 		try {
+			if (id !== selectedAutomation?.id) resetSamples();
 			selectedId = id;
 			const automation = await automationsStore.get(id);
 			selectedAutomation = automation;
@@ -725,6 +781,7 @@
 
 	function newAutomationDraft() {
 		clearMessages();
+		resetSamples();
 		selectedId = null;
 		selectedAutomation = null;
 		isCreating = true;
@@ -772,6 +829,60 @@
 		} catch (error) {
 			localError = error instanceof Error ? error.message : String(error);
 			validationResult = null;
+		}
+	}
+
+	async function previewDraft() {
+		const requestId = ++previewRequestId;
+		const fingerprint = previewFingerprint;
+		previewResult = null;
+		previewError = null;
+		previewBusy = true;
+		try {
+			const input = parseDraftInput();
+			const samples = {
+				...(sampleInput ? { input: sampleInput } : {}),
+				...(sampleClipboard ? { clipboard: sampleClipboard } : {}),
+				...(sampleSelection ? { selection: sampleSelection } : {}),
+				...(sampleLatestDownloadPath ? { latestDownloadPath: sampleLatestDownloadPath } : {})
+			};
+			const result = await automationsStore.preview(input, samples);
+			if (requestId === previewRequestId && fingerprint === previewFingerprint) {
+				previewResult = result;
+			}
+		} catch (error) {
+			if (requestId === previewRequestId && fingerprint === previewFingerprint) {
+				previewError =
+					error instanceof Error &&
+					/^(Name is required|Typed trigger alias is required|At least one action is required)$/.test(
+						error.message
+					)
+						? error.message
+						: 'Could not preview this workflow. Check the draft fields and JSON.';
+			}
+		} finally {
+			if (requestId === previewRequestId) previewBusy = false;
+		}
+	}
+
+	function handlePreviewShortcut(event: KeyboardEvent) {
+		if (
+			event.key === 'Escape' &&
+			document.activeElement === previewPanel &&
+			previewOrigin?.isConnected
+		) {
+			event.preventDefault();
+			previewOrigin.focus();
+			previewOrigin = null;
+			return;
+		}
+		if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
+			event.preventDefault();
+			if (event.repeat || previewBusy) return;
+			const origin = document.activeElement;
+			if (origin instanceof HTMLElement && origin !== previewPanel) previewOrigin = origin;
+			previewPanel.focus();
+			void previewDraft();
 		}
 	}
 
@@ -959,6 +1070,7 @@
 
 		void restoreFocus();
 		document.addEventListener('focusin', handleFocusIn);
+		window.addEventListener('keydown', handlePreviewShortcut);
 		window.addEventListener('focus', handleWindowFocus);
 		document.addEventListener('visibilitychange', handleVisibilityChange);
 
@@ -992,6 +1104,7 @@
 
 		return () => {
 			document.removeEventListener('focusin', handleFocusIn);
+			window.removeEventListener('keydown', handlePreviewShortcut);
 			window.removeEventListener('focus', handleWindowFocus);
 			document.removeEventListener('visibilitychange', handleVisibilityChange);
 			void unlistenPromise.then((unlisten) => unlisten());
@@ -1118,7 +1231,7 @@
 				</div>
 			{/if}
 
-			<div class="mb-4 flex items-center gap-2">
+			<div class="mb-4 flex flex-wrap items-center gap-2">
 				<button
 					class="rounded-md border border-emerald-500 bg-emerald-600 px-3 py-1.5 text-sm text-white hover:bg-emerald-500 disabled:opacity-50"
 					onclick={saveDraft}
@@ -1131,6 +1244,14 @@
 					onclick={validateDraft}
 				>
 					Validate
+				</button>
+				<button
+					class="border-border bg-card hover:bg-accent rounded-md border px-3 py-1.5 text-sm"
+					onclick={previewDraft}
+					disabled={previewBusy}
+					aria-keyshortcuts="Control+Shift+P Meta+Shift+P"
+				>
+					{previewBusy ? 'Previewing…' : 'Preview (Ctrl/⌘+Shift+P)'}
 				</button>
 				<button
 					class="border-border bg-card hover:bg-accent rounded-md border px-3 py-1.5 text-sm"
@@ -1167,6 +1288,105 @@
 					Delete
 				</button>
 			</div>
+			<section
+				class="focus-visible:ring-ring mb-4 rounded-md border border-zinc-700 p-3 focus-visible:ring-2"
+				aria-label="Workflow preview"
+				bind:this={previewPanel}
+				tabindex="-1"
+				aria-busy={previewBusy}
+			>
+				<h2 class="mb-1 text-sm font-semibold">Workflow preview</h2>
+				<p class="text-muted-foreground mb-3 text-xs">
+					Preview never runs steps, saves, or reads the real clipboard. Runtime values stay symbolic
+					unless you enter sample values.
+				</p>
+				<details class="mb-3">
+					<summary class="cursor-pointer text-xs">Optional sample values</summary>
+					<div class="mt-2 grid grid-cols-2 gap-2">
+						<label class="flex flex-col gap-1 text-xs"
+							>Input
+							<input
+								class="border-border bg-background rounded border px-2 py-1"
+								bind:value={sampleInput}
+							/>
+						</label>
+						<label class="flex flex-col gap-1 text-xs"
+							>Clipboard
+							<input
+								class="border-border bg-background rounded border px-2 py-1"
+								bind:value={sampleClipboard}
+							/>
+						</label>
+						<label class="flex flex-col gap-1 text-xs"
+							>Selection
+							<input
+								class="border-border bg-background rounded border px-2 py-1"
+								bind:value={sampleSelection}
+							/>
+						</label>
+						<label class="flex flex-col gap-1 text-xs"
+							>Latest download path
+							<input
+								class="border-border bg-background rounded border px-2 py-1"
+								bind:value={sampleLatestDownloadPath}
+							/>
+						</label>
+					</div>
+				</details>
+				{#if previewError}
+					<div role="alert" class="rounded border border-red-500/50 bg-red-500/10 p-2 text-xs">
+						Preview failed: {bounded(previewError)}
+					</div>
+				{:else if previewResult}
+					<div role="status" class="mb-2 text-xs font-medium">
+						Validation: {previewResult.validation.valid ? 'Valid' : 'Invalid'} · Risk: {previewResult
+							.validation.riskLevel}
+					</div>
+					{#each [...previewResult.validation.errors.map( (issue) => ({ ...issue, kind: 'Error' }) ), ...previewResult.validation.warnings.map( (issue) => ({ ...issue, kind: 'Warning' }) )] as issue, index (index)}
+						<div
+							class="mb-1 text-xs"
+							class:text-red-300={issue.kind === 'Error'}
+							class:text-amber-200={issue.kind === 'Warning'}
+						>
+							{issue.kind} · {issue.path}: {issue.message}
+						</div>
+					{/each}
+					<ol class="mt-2 space-y-2">
+						{#each previewResult.steps as step, index (index)}
+							{@const blocked = previewResult.validation.errors.some(
+								(issue) => issue.path.includes(`actions[${index}]`) || issue.path === step.id
+							)}
+							<li
+								class="rounded border p-2 text-xs"
+								class:border-red-500={blocked}
+								class:border-zinc-700={!blocked}
+							>
+								<div class="font-medium">Step {index + 1} · {step.effect}</div>
+								{#if blocked}<div class="mt-1 text-red-300">
+										Blocked by a validation error in this step.
+									</div>{/if}
+								<div class="text-muted-foreground">
+									Risk: {step.riskLevel}{step.requiresConfirmation
+										? ' · Confirmation required'
+										: ''}
+								</div>
+								{#each step.fields as field (field.path)}
+									{@const fieldInvalid = previewResult.validation.errors.some(
+										(issue) => issue.path === field.path || issue.path.startsWith(`${field.path}.`)
+									)}
+									<div class="mt-1" class:text-red-300={fieldInvalid}>
+										<span class="font-medium">{field.label}:</span>
+										<code class="break-all">{field.value}</code>
+										{#if field.unresolved.length}<span class="text-amber-200">
+												· Runtime value: {field.unresolved.join(', ')}</span
+											>{/if}
+									</div>
+								{/each}
+							</li>
+						{/each}
+					</ol>
+				{/if}
+			</section>
 			{#if showRunChoices && isDraftDirty}
 				<div class="mb-4 rounded-md border border-amber-500/50 bg-amber-500/10 p-3 text-sm">
 					<p class="mb-2">The draft has unsaved changes. Choose which version to run.</p>
@@ -1198,7 +1418,8 @@
 					></textarea>
 					<div class="mt-2 flex items-center gap-3">
 						<div class="text-muted-foreground text-xs">
-							Imported automations are disabled and untrusted by default.
+							Imported workflows always start disabled and untrusted. If any item fails, Flare
+							imports nothing.
 						</div>
 						<button
 							class="rounded border border-emerald-500 bg-emerald-600 px-3 py-1.5 text-xs text-white hover:bg-emerald-500"
@@ -1242,8 +1463,13 @@
 					><input type="checkbox" bind:checked={enabled} /> Enabled</label
 				>
 				<label class="flex items-center gap-2"
-					><input type="checkbox" bind:checked={trusted} /> Trusted</label
+					><input type="checkbox" bind:checked={trusted} disabled={trustNeedsSave} /> Trusted</label
 				>
+				{#if trustNeedsSave}
+					<span class="text-muted-foreground text-xs"
+						>Save these changes before marking this workflow as trusted.</span
+					>
+				{/if}
 				<label class="flex items-center gap-2">
 					<span>Failure policy</span>
 					<select
@@ -1486,10 +1712,10 @@
 										bind:value={action.timeoutMs}
 										placeholder="Timeout ms (1..600000)"
 									/>
-									<label class="col-span-2 flex items-center gap-2 text-xs"
-										><input type="checkbox" bind:checked={action.confirmBeforeRun} /> Confirm before
-										run</label
-									>
+									<p class="text-muted-foreground col-span-2 text-xs">
+										Shell commands always require confirmation. Scheduled runs containing one are
+										blocked.
+									</p>
 								</div>
 							{:else if action.kind === 'open'}
 								<div class="grid grid-cols-2 gap-2">

@@ -101,17 +101,11 @@
 		<LocalCommandSettings />
 	</SettingSection>
 
-	<SettingSection title="Safety Defaults" description="Default behavior for risky actions">
-		<SettingItem label="Confirm Shell Actions by Default">
-			{#snippet control()}
-				<Checkbox
-					checked={settings.automationConfirmShellByDefault}
-					onCheckedChange={(checked) =>
-						settingsStore.updateSetting('automationConfirmShellByDefault', checked === true)}
-				/>
-			{/snippet}
-		</SettingItem>
-		<SettingItem label="Confirm Process Actions by Default">
+	<SettingSection
+		title="Action confirmation"
+		description="Shell commands, process termination, typing and keystrokes always require confirmation. Scheduled and local command runs cannot ask for approval."
+	>
+		<SettingItem label="Also confirm trusted desktop app launches">
 			{#snippet control()}
 				<Checkbox
 					checked={settings.automationConfirmProcessByDefault}

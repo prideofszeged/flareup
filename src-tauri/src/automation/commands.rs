@@ -134,3 +134,12 @@ pub fn automation_validate(
 ) -> Result<AutomationValidationResult, String> {
     Ok(manager.validate_automation(&input))
 }
+
+#[tauri::command]
+pub fn automation_preview(
+    manager: State<'_, AutomationManager>,
+    input: AutomationInput,
+    samples: Option<super::preview::Samples>,
+) -> super::preview::Preview {
+    manager.preview_automation(&input, samples.unwrap_or_default())
+}

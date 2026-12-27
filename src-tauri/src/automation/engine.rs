@@ -204,6 +204,54 @@ pub async fn execute_run(
         "Starting automation run"
     );
 
+    // Check every step before an unattended run can have any effects.
+    let interactive = !matches!(
+        current_context.trigger_source.as_str(),
+        "schedule" | "command"
+    );
+    if !interactive {
+        for (idx, action) in automation.actions.iter().enumerate() {
+            let shell_commands = match super::preview::shell_variables(&action.action_type) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    block_run_at_step(
+                        &app_handle,
+                        &db,
+                        &automation_id,
+                        &run_id,
+                        action,
+                        idx,
+                        &error,
+                    );
+                    return;
+                }
+            };
+            if !shell_commands.is_empty()
+                || super::actions::action_requires_confirmation(
+                    &app_handle,
+                    &action.action_type,
+                    current_context.trusted,
+                )
+            {
+                let error = if current_context.trigger_source == "schedule" {
+                    "Scheduled workflow blocked: this step requires user confirmation"
+                } else {
+                    "Command workflow blocked: this step requires user confirmation"
+                };
+                block_run_at_step(
+                    &app_handle,
+                    &db,
+                    &automation_id,
+                    &run_id,
+                    action,
+                    idx,
+                    error,
+                );
+                return;
+            }
+        }
+    }
+
     for (idx, action) in automation.actions.iter().enumerate() {
         tracing::debug!(
             target: "automation",
@@ -235,6 +283,54 @@ pub async fn execute_run(
             }
             return;
         }
+        let shell_commands = match super::preview::shell_variables(&action.action_type) {
+            Ok(commands) => commands,
+            Err(error) => {
+                block_run_at_step(
+                    &app_handle,
+                    &db,
+                    &automation_id,
+                    &run_id,
+                    action,
+                    idx,
+                    &error,
+                );
+                return;
+            }
+        };
+        if !shell_commands.is_empty() {
+            if !current_context.trusted || !interactive {
+                let error = if !current_context.trusted {
+                    "Workflow blocked: untrusted workflows cannot resolve shell variables"
+                } else {
+                    "Unattended workflow blocked: shell variables require confirmation"
+                };
+                block_run_at_step(
+                    &app_handle,
+                    &db,
+                    &automation_id,
+                    &run_id,
+                    action,
+                    idx,
+                    error,
+                );
+                return;
+            }
+            if let Err(error) =
+                super::actions::confirm_shell_variables(&app_handle, &shell_commands).await
+            {
+                block_run_at_step(
+                    &app_handle,
+                    &db,
+                    &automation_id,
+                    &run_id,
+                    action,
+                    idx,
+                    &error,
+                );
+                return;
+            }
+        }
         let resolved_action = match resolve_action_fields(&action.action_type, &current_context)
             .await
         {
@@ -247,7 +343,6 @@ pub async fn execute_run(
                     automation_id = %automation_id,
                     run_id = %run_id,
                     action_id = %action.id,
-                    error = %error,
                     "Failed to resolve automation action fields"
                 );
                 if let Some(step_id) = &step_id {
@@ -267,13 +362,14 @@ pub async fn execute_run(
                 match &automation.failure_policy {
                     FailurePolicy::Continue => continue,
                     FailurePolicy::Ask => {
-                        if should_continue_after_failure(
-                            &app_handle,
-                            &automation.name,
-                            &action.id,
-                            &error,
-                        )
-                        .await
+                        if interactive
+                            && should_continue_after_failure(
+                                &app_handle,
+                                &automation.name,
+                                &action.id,
+                                &error,
+                            )
+                            .await
                         {
                             continue;
                         }
@@ -325,7 +421,15 @@ pub async fn execute_run(
         if !active {
             return;
         }
-        let result = execute_action(&app_handle, &resolved_action, approved_apps.as_ref()).await;
+        let result = execute_action(
+            &app_handle,
+            &action.action_type,
+            &resolved_action,
+            current_context.trusted,
+            interactive,
+            approved_apps.as_ref(),
+        )
+        .await;
 
         if let Some(error) = action_failure(&result) {
             failed_steps += 1;
@@ -335,7 +439,6 @@ pub async fn execute_run(
                 automation_id = %automation_id,
                 run_id = %run_id,
                 action_id = %action.id,
-                error = %error,
                 "Automation step failed"
             );
             if let Some(step_id) = &step_id {
@@ -354,16 +457,22 @@ pub async fn execute_run(
                 }
             }
 
+            if is_confirmation_failure(&error) {
+                finish_blocked_run(&app_handle, &db, &automation_id, &run_id, &error);
+                return;
+            }
+
             match &automation.failure_policy {
                 FailurePolicy::Continue => continue,
                 FailurePolicy::Ask => {
-                    if should_continue_after_failure(
-                        &app_handle,
-                        &automation.name,
-                        &action.id,
-                        &error,
-                    )
-                    .await
+                    if interactive
+                        && should_continue_after_failure(
+                            &app_handle,
+                            &automation.name,
+                            &action.id,
+                            &error,
+                        )
+                        .await
                     {
                         continue;
                     }
@@ -448,6 +557,78 @@ fn action_failure(result: &Result<StepOutput, String>) -> Option<String> {
             .exit_code
             .filter(|code| *code != 0)
             .map(|code| format!("Action exited with code {}", code)),
+    }
+}
+
+fn is_confirmation_failure(error: &str) -> bool {
+    error.starts_with("Confirmation declined")
+        || error.starts_with("Confirmation prompt failed")
+        || error.starts_with("Confirmation required")
+}
+
+fn block_run_at_step(
+    app_handle: &tauri::AppHandle,
+    db: &Arc<Mutex<Connection>>,
+    automation_id: &str,
+    run_id: &str,
+    action: &AutomationAction,
+    action_index: usize,
+    error: &str,
+) {
+    if let Ok(conn) = db.lock() {
+        let running_step = conn
+            .query_row(
+                "SELECT id FROM automation_run_steps WHERE run_id=?1 AND action_id=?2 AND status='Running' ORDER BY action_index DESC LIMIT 1",
+                params![run_id, action.id],
+                |row| row.get::<_, String>(0),
+            )
+            .ok();
+        let step_id = running_step.or_else(|| {
+            create_step_record(&conn, run_id, action, action_index as i32, "Running").ok()
+        });
+        if let Some(step_id) = step_id {
+            let _ = update_step_record(
+                &conn,
+                &step_id,
+                "Failed",
+                None,
+                None,
+                None,
+                None,
+                Some(error),
+            );
+        }
+        if finish_run_record(&conn, run_id, "Failed", Some(error)).unwrap_or(false) {
+            let _ = update_automation_last_run(&conn, automation_id, "Failed");
+            emit_run_status(
+                app_handle,
+                automation_id,
+                run_id,
+                RunStatus::Failed,
+                Some(error.to_string()),
+            );
+        }
+    }
+}
+
+fn finish_blocked_run(
+    app_handle: &tauri::AppHandle,
+    db: &Arc<Mutex<Connection>>,
+    automation_id: &str,
+    run_id: &str,
+    error: &str,
+) {
+    if let Ok(conn) = db.lock() {
+        if finish_run_record(&conn, run_id, "Failed", Some(error)).unwrap_or(false) {
+            let _ = update_automation_last_run(&conn, automation_id, "Failed");
+            emit_run_status(
+                app_handle,
+                automation_id,
+                run_id,
+                RunStatus::Failed,
+                Some(error.to_string()),
+            );
+        }
     }
 }
 
@@ -614,6 +795,17 @@ mod tests {
             duration_ms: None,
         };
         assert_eq!(action_failure(&Ok(output)), None);
+    }
+
+    #[test]
+    fn confirmation_declines_and_prompt_errors_are_terminal() {
+        assert!(is_confirmation_failure(
+            "Confirmation declined; workflow blocked"
+        ));
+        assert!(is_confirmation_failure(
+            "Confirmation prompt failed; workflow blocked"
+        ));
+        assert!(!is_confirmation_failure("shell command exited with code 7"));
     }
 
     #[test]

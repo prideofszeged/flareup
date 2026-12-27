@@ -62,6 +62,18 @@ const store = vi.hoisted(() => ({
 	getRuns: vi.fn(async () => []),
 	getRun: vi.fn(),
 	validate: vi.fn(async () => ({ valid: true, errors: [], warnings: [], riskLevel: 'safe' })),
+	preview: vi.fn(async () => ({
+		validation: { valid: true, errors: [], warnings: [], riskLevel: 'safe' },
+		steps: [
+			{
+				id: 'step-1',
+				effect: 'Show a completion message',
+				riskLevel: 'safe',
+				requiresConfirmation: false,
+				fields: [{ path: 'actions[0].title', label: 'Title', value: 'Done', unresolved: [] }]
+			}
+		]
+	})),
 	export: vi.fn(async () => '{"schemaVersion":1,"automations":[]}'),
 	import: vi.fn(async () => [])
 }));
@@ -291,6 +303,110 @@ describe('AutomationsView.svelte', () => {
 		expect(
 			screen.getByText(/trigger\.hotkey: Hotkey conflicts with existing command/)
 		).toBeInTheDocument();
+	});
+
+	it('previews the current draft with only the synthetic values supplied by the user', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await user.type(screen.getByLabelText('Input'), 'hello');
+		await user.type(screen.getByLabelText('Clipboard'), 'sample clipboard');
+		await user.click(screen.getByRole('button', { name: /Preview/ }));
+		await screen.findByText(/Validation: Valid · Risk: safe/);
+		expect(await screen.findByText(/Step 1 · Show a completion message/)).toBeInTheDocument();
+		expect(store.preview).toHaveBeenCalledWith(expect.objectContaining({ name: 'Morning Setup' }), {
+			input: 'hello',
+			clipboard: 'sample clipboard'
+		});
+		expect(store.runNow).not.toHaveBeenCalled();
+		expect(store.create).not.toHaveBeenCalled();
+		expect(store.update).not.toHaveBeenCalled();
+		expect(store.setEnabled).not.toHaveBeenCalled();
+		expect(mockWriteText).not.toHaveBeenCalled();
+	});
+
+	it('does not expose backend payloads in preview errors', async () => {
+		store.preview.mockRejectedValueOnce(new Error('bad input GITHUB_TOKEN=example-secret'));
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: /Preview/ }));
+		await screen.findByText(/Could not preview this workflow/);
+		expect(screen.queryByText(/example-secret/)).not.toBeInTheDocument();
+	});
+
+	it('brings the keyboard preview into focus and returns to the edited field', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		const title = await screen.findByPlaceholderText('HUD title');
+		title.focus();
+		await user.keyboard('{Control>}{Shift>}p{/Shift}{/Control}');
+		const section = screen.getByRole('region', { name: 'Workflow preview' });
+		await waitFor(() => expect(section).toHaveFocus());
+		await user.keyboard('{Escape}');
+		expect(title).toHaveFocus();
+		expect(store.runNow).not.toHaveBeenCalled();
+	});
+
+	it('supports the preview keyboard shortcut and discards stale preview results after edits', async () => {
+		let finishPreview!: (value: unknown) => void;
+		store.preview.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishPreview = resolve;
+				}) as never
+		);
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		await fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true });
+		await waitFor(() => expect(store.preview).toHaveBeenCalledTimes(1));
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'Changed after preview');
+		finishPreview({
+			validation: { valid: true, errors: [], warnings: [], riskLevel: 'safe' },
+			steps: [
+				{
+					id: 'late',
+					effect: 'Stale result',
+					riskLevel: 'safe',
+					requiresConfirmation: false,
+					fields: []
+				}
+			]
+		});
+		await waitFor(() => expect(screen.queryByText(/Stale result/)).not.toBeInTheDocument());
+	});
+
+	it('clears trust when an executable step is edited before saving', async () => {
+		const saved = {
+			id: 'auto-1',
+			name: 'Morning Setup',
+			description: 'Open daily tools',
+			icon: null,
+			enabled: true,
+			trusted: false,
+			trigger: { typed: { alias: 'morning' } },
+			actions: [{ id: 'step-1', actionType: { hud: { title: 'Changed step' } } }],
+			variables: [],
+			failurePolicy: 'stop',
+			createdAt: new Date().toISOString(),
+			updatedAt: 'untrusted-revision',
+			lastRunAt: null,
+			lastRunStatus: null
+		};
+		store.update.mockResolvedValueOnce(saved);
+		render(AutomationsView, { onBack: vi.fn() });
+		await waitFor(() => expect(store.get).toHaveBeenCalledWith('auto-1'));
+		const title = await screen.findByPlaceholderText('HUD title');
+		await user.clear(title);
+		await user.type(title, 'Changed step');
+		expect(await screen.findByText(/Editing this workflow cleared trust/)).toBeInTheDocument();
+		expect(screen.getByLabelText('Trusted')).toBeDisabled();
+		expect(screen.getByLabelText('Trusted')).not.toBeChecked();
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() =>
+			expect(store.update).toHaveBeenCalledWith(
+				'auto-1',
+				expect.objectContaining({ trusted: false })
+			)
+		);
 	});
 
 	it('imports automation JSON and reports imported count', async () => {
