@@ -143,7 +143,7 @@
 	let starterShortcut = $state(false);
 	let starterError = $state<string | null>(null);
 	let confirmReplaceDraft = $state(false);
-	let newDraftBaseline = $state('');
+	let newDraftBaseline = $state<string | null>(null);
 
 	$effect(() => {
 		if (showStarterPicker) {
@@ -936,8 +936,8 @@
 		runs = [];
 		selectedRun = null;
 		parseInput(input);
-		newDraftBaseline = draftFingerprint();
-		savedFingerprint = newDraftBaseline;
+		// The picker has already collected user input. Only a blank New draft is pristine.
+		newDraftBaseline = null;
 		showRunChoices = false;
 		showStarterPicker = false;
 		confirmReplaceDraft = false;

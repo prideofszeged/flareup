@@ -291,6 +291,23 @@ describe('AutomationsView.svelte', () => {
 		expect(screen.getByRole('button', { name: 'Preview (Ctrl/⌘+Shift+P)' })).toBeEnabled();
 	});
 
+	it('protects a configured project when another starter is opened before saving', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		const startButton = screen.getByRole('button', { name: 'Start from example' });
+		await user.click(startButton);
+		await user.type(screen.getByLabelText('Absolute project folder'), '/work');
+		await user.type(screen.getByLabelText('Project URL'), 'https://example.com');
+		await user.click(screen.getByRole('button', { name: 'Create draft' }));
+		await user.click(startButton);
+		await user.selectOptions(screen.getByLabelText('Example'), 'download');
+		await user.click(screen.getByRole('button', { name: 'Create draft' }));
+		await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+		expect(screen.getAllByPlaceholderText('Target')[0]).toHaveValue('/work');
+		expect(screen.getAllByPlaceholderText('Target')[1]).toHaveValue('https://example.com');
+		expect(store.create).not.toHaveBeenCalled();
+	});
+
 	it('refuses relative folders, credential URLs and executable schemes without creating a draft', async () => {
 		render(AutomationsView, { onBack: vi.fn() });
 		await screen.findByDisplayValue('Morning Setup');

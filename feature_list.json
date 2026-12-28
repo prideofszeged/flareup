@@ -65,7 +65,7 @@
 			"description": "Open a project and copy the latest download path using the current editor.",
 			"dependencies": ["feat-005", "feat-007"],
 			"status": "completed",
-			"evidence": "Start from example creates independent project and download drafts. All 26 editor tests and 82 frontend tests passed. See progress.md for package and desktop checks."
+			"evidence": "Start from example creates independent project and download drafts. All 27 editor tests and 83 frontend tests passed locally. GitHub run 52201681648 passed 166 Rust tests. See progress.md for package and desktop checks."
 		},
 		{
 			"id": "feat-009",
