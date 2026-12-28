@@ -11,7 +11,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 
-from voicedesk_flare import dispatch
+from voicedesk_flare import dispatch, request
 
 
 def wait_for(check, label, seconds=15):
@@ -108,9 +108,15 @@ def check(profile):
                 ("same-time-a", simultaneous),
                 ("same-time-b", simultaneous),
                 ("needs-approval", simultaneous),
+                ("download", {"hotkey": {"hotkey": "Ctrl+Alt+D", "modifiers": 3, "key": "KeyD"}}),
                 ("shortcut", {"hotkey": {"hotkey": "Ctrl+Alt+J", "modifiers": 3, "key": "KeyJ"}}),
             ]:
                 actions = [{"id": "s", "actionType": {"delay": {"milliseconds": 25}}}]
+                if key == "download":
+                    actions = [
+                        {"id": "copy", "actionType": {"clipboardSet": {"text": "{download.latest.path}"}}},
+                        {"id": "notify", "actionType": {"hud": {"title": "Latest download path copied"}}},
+                    ]
                 if key == "needs-approval":
                     command = "{shell:/usr/bin/touch " + str(blocked_marker) + "}"
                     actions.append({"id": "unapproved", "actionType": {"hud": {"title": command}}})
@@ -157,14 +163,23 @@ def check(profile):
         assert dispatch(client, "open fixture", bindings).state == "dry_run"
         client.dry = False
         assert client.count == 0
+        assert request(client, "describe", app)["kind"] == "application"
+        assert any(item["id"] == workflow for item in request(client, "list")["commands"])
+        assert client.count == 2
         assert dispatch(client, "Open Fixture", bindings).state == "dispatched"
-        assert client.count == 1
+        assert client.count == 3
         wait_for(marker.exists, "harmless desktop fixture")
         entry.write_text(entry.read_text().replace("Fixture", "Changed"))
         cli("run", app, error="not_approved")
         receipt = dispatch(client, "start morning", bindings)
-        assert receipt.state == "accepted" and client.count == 2
-        wait_for(lambda: cli("status", receipt.run_id)["status"] == "succeeded", "workflow")
+        assert receipt.state == "accepted" and client.count == 4
+
+        def verified_receipt():
+            outcome = request(client, "status", receipt.run_id)
+            return outcome["id"] == workflow and outcome["status"] == "succeeded"
+
+        wait_for(verified_receipt, "VoiceDesk workflow receipt")
+        print("PASS: shared VoiceDesk client checked approved IDs, dispatch and completion")
         print("PASS: opt-in, desktop dispatch, changed entry, workflow receipt and status")
         with sqlite3.connect(store / "automations.sqlite") as db:
             def runs():
@@ -204,6 +219,41 @@ def check(profile):
             assert not blocked_marker.exists()
             print("PASS: scheduled shell variable blocked before execution with one failed step")
             print("PASS: simultaneous schedules each produced one successful run")
+
+            # Exercise the editable download starter with a real X11 clipboard.
+            def clipboard():
+                return subprocess.check_output(["xclip", "-selection", "clipboard", "-out"],
+                                               env=env, text=True, timeout=3)
+
+            def copy_latest(expected):
+                subprocess.run(["xdotool", "key", "ctrl+alt+d"], check=True, env=env)
+
+                def outcomes():
+                    return db.execute("""SELECT status FROM automation_runs
+                                         WHERE automation_id='download' AND trigger_source='hotkey'
+                                         ORDER BY rowid""").fetchall()
+
+                wait_for(lambda: outcomes() == [(s,) for s in expected], "one download run per keypress")
+
+            subprocess.run(["xclip", "-selection", "clipboard", "-in"], input=b"keep me",
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True,
+                           timeout=3, env=env)
+            wait_for(lambda: clipboard() == "keep me", "initial clipboard")
+            copy_latest(["Failed"])
+            assert clipboard() == "keep me"
+            sample = profile / "sample download.txt"
+            sample.write_text("test")
+            with sqlite3.connect(store / "downloads.sqlite") as downloads:
+                downloads.execute("""INSERT INTO downloads
+                                  (path, name, extension, file_type, size_bytes, created_at)
+                                  VALUES (?, ?, 'txt', 'file', 4, ?)""",
+                                  (str(sample), sample.name, datetime.now(timezone.utc).isoformat()))
+            copy_latest(["Failed", "Succeeded"])
+            assert clipboard() == str(sample)
+            sample.unlink()
+            copy_latest(["Failed", "Succeeded", "Failed"])
+            assert clipboard() == str(sample)
+            print("PASS: download starter copied the path once and preserved the clipboard on missing files")
 
             # Approve the group alone. Changing a nested app must invalidate it,
             # even when the change happens after acceptance and before launch.

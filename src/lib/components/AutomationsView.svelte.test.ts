@@ -251,6 +251,161 @@ describe('AutomationsView.svelte', () => {
 		expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
 	});
 
+	it('cancels the example picker with Escape and preserves the current dirty draft', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'Unsaved title');
+		const startButton = screen.getByRole('button', { name: 'Start from example' });
+		await user.click(startButton);
+		const dialog = screen.getByRole('dialog', { name: 'Start from example' });
+		expect(dialog).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByLabelText('Example')).toHaveFocus());
+		await user.keyboard('{Escape}');
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+		expect(screen.getByLabelText('Name')).toHaveValue('Unsaved title');
+		expect(startButton).toHaveFocus();
+		expect(store.create).not.toHaveBeenCalled();
+		await user.click(startButton);
+		await user.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(screen.getByLabelText('Name')).toHaveValue('Unsaved title');
+		expect(store.create).not.toHaveBeenCalled();
+	});
+
+	it('starts an editable project draft with literal user paths and validates fields', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: 'Start from example' }));
+		await fireEvent.input(screen.getByLabelText('Absolute project folder'), {
+			target: { value: '/home/me/{project}' }
+		});
+		await user.type(screen.getByLabelText('Project URL'), 'https://example.com/repo');
+		await user.click(screen.getByRole('button', { name: 'Create draft' }));
+		await waitFor(() => expect(screen.getByLabelText('Name')).toHaveFocus());
+		expect(screen.getByLabelText('Name')).toHaveValue('Open a project');
+		expect(screen.getByLabelText('Enabled')).not.toBeChecked();
+		expect(screen.getByLabelText('Trusted')).not.toBeChecked();
+		const targets = screen.getAllByPlaceholderText('Target');
+		expect(targets[0]).toHaveValue('/home/me/{{project}}');
+		expect(targets[1]).toHaveValue('https://example.com/repo');
+		expect(screen.getByRole('button', { name: 'Preview (Ctrl/⌘+Shift+P)' })).toBeEnabled();
+	});
+
+	it('refuses relative folders, credential URLs and executable schemes without creating a draft', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: 'Start from example' }));
+		const create = screen.getByRole('button', { name: 'Create draft' });
+		await user.type(screen.getByLabelText('Absolute project folder'), 'relative');
+		await user.click(create);
+		expect(screen.getByRole('alert')).toHaveTextContent(/absolute project folder/);
+		await user.clear(screen.getByLabelText('Absolute project folder'));
+		await user.type(screen.getByLabelText('Absolute project folder'), '/work');
+		for (const url of ['file:///tmp/example', 'https://user:password@example.com']) {
+			const field = screen.getByLabelText('Project URL');
+			await user.clear(field);
+			await user.type(field, url);
+			await user.click(create);
+			expect(screen.getByRole('alert')).toHaveTextContent(/HTTP or HTTPS/);
+		}
+		expect(store.create).not.toHaveBeenCalled();
+		expect(store.runNow).not.toHaveBeenCalled();
+	});
+
+	it('contains modal focus and ignores the preview shortcut while choosing an example', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: 'Start from example' }));
+		await waitFor(() => expect(screen.getByLabelText('Example')).toHaveFocus());
+		await fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true });
+		expect(store.preview).not.toHaveBeenCalled();
+		await fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+		expect(screen.getByRole('button', { name: 'Create draft' })).toHaveFocus();
+		await fireEvent.keyDown(window, { key: 'Tab' });
+		expect(screen.getByLabelText('Example')).toHaveFocus();
+	});
+
+	it('keeps a download draft after a shortcut conflict and lets the user repair it', async () => {
+		store.create
+			.mockRejectedValueOnce(new Error('Shortcut is occupied'))
+			.mockImplementationOnce(async (input) => ({
+				id: 'created-recovered',
+				...input,
+				createdAt: new Date().toISOString(),
+				updatedAt: new Date().toISOString(),
+				lastRunAt: null,
+				lastRunStatus: null
+			}));
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: 'Start from example' }));
+		await user.selectOptions(screen.getByLabelText('Example'), 'download');
+		await user.click(screen.getByLabelText('Add Ctrl+Alt+D shortcut'));
+		await user.click(screen.getByRole('button', { name: 'Create draft' }));
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText('Shortcut is occupied');
+		expect(store.create).toHaveBeenCalledTimes(1);
+		await user.clear(screen.getByLabelText('Key'));
+		await user.type(screen.getByLabelText('Key'), 'KeyE');
+		await user.clear(screen.getByLabelText('Display'));
+		await user.type(screen.getByLabelText('Display'), 'Ctrl+Alt+E');
+		await user.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(store.create).toHaveBeenCalledTimes(2));
+		expect(store.create.mock.calls[1][0].trigger).toEqual({
+			hotkey: { hotkey: 'Ctrl+Alt+E', modifiers: 3, key: 'KeyE' }
+		});
+	});
+
+	it('confirms replacing an edited unsaved draft and keeps it on cancel', async () => {
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		await user.click(screen.getByRole('button', { name: 'New' }));
+		await user.clear(screen.getByLabelText('Name'));
+		await user.type(screen.getByLabelText('Name'), 'My unsaved work');
+		await user.click(screen.getByRole('button', { name: 'Start from example' }));
+		await user.selectOptions(screen.getByLabelText('Example'), 'download');
+		await user.click(screen.getByRole('button', { name: 'Create draft' }));
+		expect(
+			await screen.findByText(
+				'This replaces your current unsaved draft. Save it first or keep editing.'
+			)
+		).toBeInTheDocument();
+		await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+		expect(screen.getByLabelText('Name')).toHaveValue('My unsaved work');
+		expect(store.create).not.toHaveBeenCalled();
+	});
+
+	it('creates independent latest-download drafts with fresh action IDs', async () => {
+		store.create.mockImplementation(async (input) => ({
+			id: `created-${store.create.mock.calls.length}`,
+			...input,
+			createdAt: new Date().toISOString(),
+			updatedAt: new Date().toISOString(),
+			lastRunAt: null,
+			lastRunStatus: null
+		}));
+		render(AutomationsView, { onBack: vi.fn() });
+		await screen.findByDisplayValue('Morning Setup');
+		for (let i = 0; i < 2; i += 1) {
+			await user.click(screen.getByRole('button', { name: 'Start from example' }));
+			await user.selectOptions(screen.getByLabelText('Example'), 'download');
+			await user.click(screen.getByRole('button', { name: 'Create draft' }));
+			await user.click(screen.getByRole('button', { name: 'Save' }));
+			await waitFor(() => expect(store.create).toHaveBeenCalledTimes(i + 1));
+		}
+		const first = store.create.mock.calls[0][0];
+		const second = store.create.mock.calls[1][0];
+		expect(first.enabled).toBe(false);
+		expect(first.trusted).toBe(false);
+		expect(first.actions[0].actionType).toEqual({
+			clipboardSet: { text: '{download.latest.path}' }
+		});
+		expect(first.actions[1].actionType).toEqual({ hud: { title: 'Latest download path copied' } });
+		expect(first.actions.map((action: { id: string }) => action.id)).not.toEqual(
+			second.actions.map((action: { id: string }) => action.id)
+		);
+	});
+
 	it('restores focus to the search input when the window regains focus', async () => {
 		render(AutomationsView, {
 			onBack: vi.fn()

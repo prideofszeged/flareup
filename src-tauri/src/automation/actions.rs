@@ -62,7 +62,12 @@ pub async fn execute_action(
             target,
             target_type,
         } => execute_open(target, target_type, approved_apps).await,
-        ActionType::ClipboardSet { text } => execute_clipboard_set(text).await,
+        ActionType::ClipboardSet { text } => {
+            // A previous step may have moved or removed the download after
+            // the run captured its path. Preserve the existing clipboard.
+            check_download_source(template, text)?;
+            execute_clipboard_set(text).await
+        }
         ActionType::ClipboardAppend { text } => execute_clipboard_append(text).await,
         ActionType::Hud { title } => execute_hud(app_handle, title).await,
         ActionType::FlareCommand { command_id, args } => {
@@ -333,10 +338,18 @@ async fn execute_open(
     let start = Instant::now();
     tracing::debug!(target: "automation", target_type = %target_type_name(target_type), "Starting open automation action");
     match target_type {
-        TargetType::Url => open_url(target, None::<String>).map_err(|e| e.to_string())?,
-        TargetType::File | TargetType::Folder => {
-            open_path(target, None::<String>).map_err(|e| e.to_string())?
+        TargetType::Url => open_url(target, None::<String>).map_err(|_| {
+            "Could not open the URL. Check the address and default browser.".to_string()
+        })?,
+        TargetType::Folder => {
+            if !Path::new(target).is_dir() {
+                return Err("Folder unavailable. Check the folder path in this step.".into());
+            }
+            open_path(target, None::<String>).map_err(|_| {
+                "Could not open the folder. Check the folder path and file manager.".to_string()
+            })?
         }
+        TargetType::File => open_path(target, None::<String>).map_err(|e| e.to_string())?,
         TargetType::App => {
             if let Some(apps) = approved_apps {
                 let revision = apps
@@ -373,6 +386,15 @@ async fn execute_open(
         exit_code: Some(0),
         duration_ms: Some(start.elapsed().as_millis() as u64),
     })
+}
+
+fn check_download_source(template: &ActionType, resolved: &str) -> Result<(), String> {
+    if matches!(template, ActionType::ClipboardSet { text } if text == "{download.latest.path}")
+        && !Path::new(resolved).is_file()
+    {
+        return Err("Latest download is no longer available. Clipboard unchanged.".into());
+    }
+    Ok(())
 }
 
 async fn execute_clipboard_set(text: &str) -> Result<StepOutput, String> {
@@ -666,7 +688,34 @@ fn target_type_name(target_type: &TargetType) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{confirmation_result, truncate_64k};
+    use super::{
+        check_download_source, confirmation_result, execute_open, truncate_64k, ActionType,
+        TargetType,
+    };
+
+    #[test]
+    fn download_starter_rechecks_the_file_before_copying() {
+        let template = ActionType::ClipboardSet {
+            text: "{download.latest.path}".into(),
+        };
+        assert!(check_download_source(&template, file!()).is_ok());
+        assert!(check_download_source(&template, "").is_err());
+        assert!(check_download_source(&template, ".").is_err());
+        let ordinary = ActionType::ClipboardSet {
+            text: "Sample".into(),
+        };
+        assert!(check_download_source(&ordinary, "Sample").is_ok());
+    }
+
+    #[tokio::test]
+    async fn project_starter_reports_a_missing_folder_without_opening_it() {
+        let missing = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let message = execute_open(missing.to_str().unwrap(), &TargetType::Folder, None)
+            .await
+            .unwrap_err();
+        assert!(message.contains("Folder unavailable"));
+        assert!(!message.contains(missing.to_str().unwrap()));
+    }
 
     #[test]
     fn truncate_64k_preserves_utf8_boundaries() {

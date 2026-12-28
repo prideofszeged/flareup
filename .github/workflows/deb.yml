@@ -71,7 +71,7 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Exercise the installed command interface and trigger recovery
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11
           FLARE_ISOLATED_TEST=1 timeout 100 dbus-run-session -- xvfb-run -a python3 scripts/check-local-commands.py
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

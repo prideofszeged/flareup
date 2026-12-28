@@ -1,12 +1,12 @@
 # Flare roadmap
 
-Updated 2026-12-26 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) · [Build measurements](docs/BUILD_PERFORMANCE.md) · [Feature tracker](feature_list.json)
+Updated 2026-12-27 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) · [Build measurements](docs/BUILD_PERFORMANCE.md) · [Feature tracker](feature_list.json)
 
 ## Current baseline
 
 [PR #8](https://github.com/prideofszeged/flareup/pull/8) landed on `main` at `8aed01c9`. Firefox Snap launch and Quick Kill typing were confirmed on Cinnamon X11. The merged tree passed 55 frontend and 127 Rust tests, plus Debian installation and reinstallation. The launcher now uses desktop entry IDs and GIO, offers refresh and retry, and explicitly focuses primary search fields. The package job took 3m 24s with warm caches on the PR and 7m 49s on the merge with cold caches.
 
-[PR #9](https://github.com/prideofszeged/flareup/pull/9) adds reliable triggers and the local command interface. [PR #10](https://github.com/prideofszeged/flareup/pull/10) builds on it with a read-only workflow preview and all-or-nothing import. Next up are editable starters for opening a project and copying a download path. VoiceDesk remains the first planned client.
+[PR #9](https://github.com/prideofszeged/flareup/pull/9) adds reliable triggers and the local command interface. [PR #10](https://github.com/prideofszeged/flareup/pull/10) builds on it with a read-only workflow preview and all-or-nothing import. The starter branch adds two editable examples and checks the [VoiceDesk client](docs/LOCAL_COMMANDS.md#voicedesk-client) against the installed CLI. VoiceDesk now has a separate development build with phrase bindings. Next, verify the pair on a live desktop and build named workspaces.
 
 ## P0 — Dependable execution and local commands
 

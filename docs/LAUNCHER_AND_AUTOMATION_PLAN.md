@@ -72,19 +72,19 @@ Use **Preview** or **Ctrl+Shift+P** in the Automations editor to call the read-o
 
 ## 4. Ship two workflows someone can use immediately
 
-Add an optional **Start from example** action to the editor. Reuse the existing draft schema, preview, validation, approval and history. Store independent copies with new IDs.
+In Automations, **Start from example** creates an independent disabled, untrusted draft. Use Tab to choose the fields, Escape to go back or Ctrl+Shift+P in the editor to preview. Either example can request Ctrl+Alt+D. Review the shortcut before enabling the workflow. A new draft never replaces unsaved changes without confirmation.
 
-| Example                   | User supplies              | Steps                                                                         | Failure behavior                                                            |
-| ------------------------- | -------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Open a project            | A project folder and a URL | Open the folder and then the URL                                              | Explain which target failed and let the user edit it                        |
-| Copy latest download path | An optional shortcut       | Resolve `{download.latest.path}`, copy the path and show a brief confirmation | If the file is missing or no downloads exist, leave the clipboard untouched |
+| Example                   | User supplies                                    | Steps                                                                         | Failure behavior                                                            |
+| ------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Open a project            | An absolute folder path and an HTTP or HTTPS URL | Open the folder and then the URL                                              | Explain which target failed and let the user edit it                        |
+| Copy latest download path | An optional shortcut                             | Resolve `{download.latest.path}`, copy the path and show a brief confirmation | If the file is missing or no downloads exist, leave the clipboard untouched |
 
 **Tests.** Complete both by keyboard on a fresh profile. Check that cancelling creates nothing, editing one copy leaves the template intact, a conflicting shortcut is recoverable, and each successful run has one history entry. Observe whether a new user can finish in two minutes without editing JSON. Use the result to decide whether more templates are worth adding.
 
 ## 4a. Connect VoiceDesk and add named workspaces
 
-1. Connect the [reference adapter](../scripts/voicedesk_flare.py) at VoiceDesk’s existing guarded runner boundary once section 2a passes. Desktop app routing can proceed independently of workflow preview. Preserve its exact named-app vocabulary and window focus path. A user maps a phrase to one allowed ID. Preview ambiguity and require explicit selection. Never send a transcript as a command or guess from a partial match.
-2. Exercise “open Firefox” and a named workflow in dry run, while locked, after cancellation, with a stale ID, and with Flare unavailable. Confirm the new window via VoiceDesk or poll a workflow receipt. Never automatically retry a request whose outcome is unknown.
+1. The VoiceDesk development branch uses the [shared client](../scripts/voicedesk_flare.py) through its guarded runner. [Set up a binding](LOCAL_COMMANDS.md#voicedesk-client) using an approved ID. Existing windows take priority. Ambiguous names require a selection and workflows require confirmation. Local Commands v1 still excludes both examples in section 4.
+2. Repeat the automated checks on a desktop with both builds installed. Exercise “open Firefox” and a named workflow in dry run, while locked, after cancellation, with a stale ID, and with Flare unavailable. Confirm the new window via VoiceDesk or poll a workflow receipt. Never automatically retry a request whose outcome is unknown.
 3. Model a workspace as an editable collection of existing typed actions. Preview a folder, URL, app and terminal project directory. Verify already-running apps, missing folders and partial failure. Require separate review before expanding the kinds of steps callable by local clients.
 
 ## 4b. Pin favorites and handle aliases

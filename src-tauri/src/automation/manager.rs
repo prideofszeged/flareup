@@ -829,7 +829,7 @@ impl AutomationManager {
                 downloads::downloads_get_latest()
                     .ok()
                     .flatten()
-                    .filter(|item| std::path::Path::new(&item.path).is_file())
+                    .filter(|item| item.is_complete && std::path::Path::new(&item.path).is_file())
                     .map(|item| item.path)
             })
             .flatten();

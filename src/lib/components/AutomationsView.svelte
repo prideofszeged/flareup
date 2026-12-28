@@ -84,6 +84,7 @@
 	let statusMessage = $state<string | null>(null);
 	let rootEl = $state<HTMLElement | null>(null);
 	let searchInputEl = $state<HTMLInputElement | null>(null);
+	let nameInputEl = $state<HTMLInputElement | null>(null);
 	let lastFocusedEl = $state<HTMLElement | null>(null);
 
 	let name = $state('');
@@ -132,6 +133,38 @@
 	);
 	let showImportExport = $state(false);
 	let importExportJson = $state('');
+	let showStarterPicker = $state(false);
+	let starterSelectEl = $state<HTMLSelectElement | null>(null);
+	let starterDialogEl = $state<HTMLDialogElement | null>(null);
+	let starterOrigin: HTMLElement | null = null;
+	let starterKind = $state<'project' | 'download'>('project');
+	let starterFolder = $state('');
+	let starterUrl = $state('');
+	let starterShortcut = $state(false);
+	let starterError = $state<string | null>(null);
+	let confirmReplaceDraft = $state(false);
+	let newDraftBaseline = $state('');
+
+	$effect(() => {
+		if (showStarterPicker) {
+			void tick().then(() => {
+				const dialog = starterDialogEl;
+				if (!dialog) return;
+				if (!dialog.open) {
+					if (typeof dialog.showModal === 'function') {
+						try {
+							dialog.showModal();
+						} catch {
+							dialog.setAttribute('open', '');
+						}
+					} else {
+						dialog.setAttribute('open', '');
+					}
+				}
+				starterSelectEl?.focus();
+			});
+		}
+	});
 
 	let runs = $state<AutomationRunSummary[]>([]);
 	let selectedRun = $state<AutomationRun | null>(null);
@@ -167,7 +200,11 @@
 		return JSON.stringify([name, description, icon, enabled, trusted, executionFingerprint()]);
 	}
 
-	const isDraftDirty = $derived(!!selectedAutomation && draftFingerprint() !== savedFingerprint);
+	const isDraftDirty = $derived(
+		isCreating
+			? draftFingerprint() !== newDraftBaseline
+			: !!selectedAutomation && draftFingerprint() !== savedFingerprint
+	);
 	const previewFingerprint = $derived(
 		JSON.stringify([
 			selectedId,
@@ -788,6 +825,127 @@
 		runs = [];
 		selectedRun = null;
 		parseInput(makeDefaultInput());
+		newDraftBaseline = draftFingerprint();
+	}
+
+	function escapeVariableBraces(value: string): string {
+		return value.replaceAll('{', '{{').replaceAll('}', '}}');
+	}
+
+	function openStarterPicker() {
+		starterOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		starterError = null;
+		starterFolder = '';
+		starterUrl = '';
+		starterShortcut = false;
+		starterKind = 'project';
+		confirmReplaceDraft = false;
+		showStarterPicker = true;
+	}
+
+	async function closeStarterPicker() {
+		showStarterPicker = false;
+		starterError = null;
+		confirmReplaceDraft = false;
+		await tick();
+		if (starterOrigin?.isConnected) starterOrigin.focus();
+		starterOrigin = null;
+	}
+
+	function requestStarterDraft() {
+		if (isDraftDirty) {
+			confirmReplaceDraft = true;
+			return;
+		}
+		useStarterExample();
+	}
+
+	function useStarterExample() {
+		starterError = null;
+		let input: AutomationInput;
+		if (starterKind === 'project') {
+			const folder = starterFolder.trim();
+			const url = starterUrl.trim();
+			if (!folder.startsWith('/')) {
+				starterError = 'Enter an absolute project folder path.';
+				return;
+			}
+			let parsedUrl: URL;
+			try {
+				parsedUrl = new URL(url);
+			} catch {
+				starterError = 'Enter an HTTP or HTTPS address without a username or password.';
+				return;
+			}
+			if (!/^https?:\/\//i.test(url) || parsedUrl.username || parsedUrl.password) {
+				starterError = 'Enter an HTTP or HTTPS address without a username or password.';
+				return;
+			}
+			input = {
+				name: 'Open a project',
+				description: 'Open a project folder and its web URL.',
+				icon: null,
+				enabled: false,
+				trusted: false,
+				trigger: starterShortcut
+					? { hotkey: { hotkey: 'Ctrl+Alt+D', modifiers: 3, key: 'KeyD' } }
+					: 'manual',
+				actions: [
+					{
+						id: createActionId(),
+						actionType: { open: { target: escapeVariableBraces(folder), targetType: 'folder' } }
+					},
+					{
+						id: createActionId(),
+						actionType: { open: { target: escapeVariableBraces(url), targetType: 'url' } }
+					}
+				],
+				variables: [],
+				failurePolicy: 'stop'
+			};
+		} else {
+			input = {
+				name: 'Copy latest download path',
+				description: 'Copy the path of the latest download and confirm it.',
+				icon: null,
+				enabled: false,
+				trusted: false,
+				trigger: starterShortcut
+					? { hotkey: { hotkey: 'Ctrl+Alt+D', modifiers: 3, key: 'KeyD' } }
+					: 'manual',
+				actions: [
+					{
+						id: createActionId(),
+						actionType: { clipboardSet: { text: '{download.latest.path}' } }
+					},
+					{
+						id: createActionId(),
+						actionType: { hud: { title: 'Latest download path copied' } }
+					}
+				],
+				variables: [],
+				failurePolicy: 'stop'
+			};
+		}
+
+		clearMessages();
+		resetSamples();
+		selectedId = null;
+		selectedAutomation = null;
+		isCreating = true;
+		runs = [];
+		selectedRun = null;
+		parseInput(input);
+		newDraftBaseline = draftFingerprint();
+		savedFingerprint = newDraftBaseline;
+		showRunChoices = false;
+		showStarterPicker = false;
+		confirmReplaceDraft = false;
+		statusMessage =
+			'Example added as a disabled, untrusted draft. Review it, then preview or validate.';
+		void tick().then(() => {
+			nameInputEl?.focus();
+		});
 	}
 
 	async function saveDraft(): Promise<Automation | null> {
@@ -866,6 +1024,38 @@
 	}
 
 	function handlePreviewShortcut(event: KeyboardEvent) {
+		if (event.key === 'Escape' && showStarterPicker) {
+			event.preventDefault();
+			void closeStarterPicker();
+			return;
+		}
+		if (showStarterPicker) {
+			if (event.key === 'Tab' && starterDialogEl) {
+				const focusable = Array.from(
+					starterDialogEl.querySelectorAll<HTMLElement>(
+						'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+					)
+				);
+				if (focusable.length) {
+					const first = focusable[0];
+					const last = focusable[focusable.length - 1];
+					if (
+						event.shiftKey &&
+						(document.activeElement === first || !starterDialogEl.contains(document.activeElement))
+					) {
+						event.preventDefault();
+						last.focus();
+					} else if (
+						!event.shiftKey &&
+						(document.activeElement === last || !starterDialogEl.contains(document.activeElement))
+					) {
+						event.preventDefault();
+						first.focus();
+					}
+				}
+			}
+			return;
+		}
 		if (
 			event.key === 'Escape' &&
 			document.activeElement === previewPanel &&
@@ -1135,7 +1325,99 @@
 		>
 			New
 		</button>
+		<button
+			class="border-border bg-card hover:bg-accent rounded-md border px-3 py-1.5 text-sm"
+			onclick={openStarterPicker}
+		>
+			Start from example
+		</button>
 	</header>
+	{#if showStarterPicker}
+		<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+			<dialog
+				bind:this={starterDialogEl}
+				aria-modal="true"
+				aria-labelledby="starter-title"
+				class="bg-card text-foreground m-auto max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg border border-zinc-700 p-4 shadow-xl"
+			>
+				<h2 id="starter-title" class="mb-1 text-base font-semibold">Start from example</h2>
+				<p class="text-muted-foreground mb-3 text-xs">
+					Examples become new disabled, untrusted drafts. Cancelling leaves the current editor
+					untouched.
+				</p>
+				<label class="mb-3 flex flex-col gap-1 text-sm">
+					<span>Example</span>
+					<select
+						class="border-border bg-background rounded border px-2 py-1.5"
+						bind:this={starterSelectEl}
+						bind:value={starterKind}
+					>
+						<option value="project">Open a project</option>
+						<option value="download">Copy latest download path</option>
+					</select>
+				</label>
+				{#if starterKind === 'project'}
+					<label class="mb-3 flex flex-col gap-1 text-sm">
+						<span>Absolute project folder</span>
+						<input
+							class="border-border bg-background rounded border px-2 py-1.5"
+							placeholder="/home/me/project"
+							bind:value={starterFolder}
+						/>
+					</label>
+					<label class="mb-3 flex flex-col gap-1 text-sm">
+						<span>Project URL</span>
+						<input
+							type="url"
+							class="border-border bg-background rounded border px-2 py-1.5"
+							placeholder="https://example.com"
+							bind:value={starterUrl}
+						/>
+					</label>
+				{:else}
+					<p class="mb-3 rounded border border-zinc-700 p-2 text-xs">
+						The workflow resolves <code>{'{download.latest.path}'}</code> at run time. If there is no
+						current download, it stops before changing the clipboard.
+					</p>
+				{/if}
+				<label class="mb-3 flex items-center gap-2 text-sm">
+					<input type="checkbox" bind:checked={starterShortcut} />
+					Add Ctrl+Alt+D shortcut
+				</label>
+				{#if starterError}<p role="alert" class="mb-3 text-sm text-red-300">{starterError}</p>{/if}
+				{#if confirmReplaceDraft}
+					<div class="mb-3 rounded border border-amber-500/50 bg-amber-500/10 p-2 text-sm">
+						<p class="mb-2">
+							This replaces your current unsaved draft. Save it first or keep editing.
+						</p>
+						<div class="flex gap-2">
+							<button class="rounded border px-2 py-1" onclick={closeStarterPicker}
+								>Keep editing</button
+							>
+							<button class="rounded border border-amber-500 px-2 py-1" onclick={useStarterExample}>
+								Replace draft
+							</button>
+						</div>
+					</div>
+				{:else}
+					<div class="flex justify-end gap-2">
+						<button
+							class="border-border bg-card hover:bg-accent rounded border px-3 py-1.5 text-sm"
+							onclick={closeStarterPicker}
+						>
+							Cancel
+						</button>
+						<button
+							class="rounded border border-emerald-500 bg-emerald-600 px-3 py-1.5 text-sm text-white"
+							onclick={requestStarterDraft}
+						>
+							Create draft
+						</button>
+					</div>
+				{/if}
+			</dialog>
+		</div>
+	{/if}
 
 	<div class="grid min-h-0 flex-1 grid-cols-[320px_1fr]">
 		<aside class="border-border border-r">
@@ -1437,6 +1719,7 @@
 					<input
 						type="text"
 						class="border-border bg-background rounded-md border px-3 py-2 text-sm"
+						bind:this={nameInputEl}
 						bind:value={name}
 					/>
 				</label>
