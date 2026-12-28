@@ -64,8 +64,8 @@
 			"name": "Editable starter workflows",
 			"description": "Open a project and copy the latest download path using the current editor.",
 			"dependencies": ["feat-005", "feat-007"],
-			"status": "not-started",
-			"evidence": ""
+			"status": "completed",
+			"evidence": "Start from example creates independent project and download drafts. All 27 editor tests and 83 frontend tests passed locally. GitHub run 52201681648 passed 166 Rust tests. See progress.md for package and desktop checks."
 		},
 		{
 			"id": "feat-009",
@@ -105,7 +105,7 @@
 			"description": "Map exact phrases to approved IDs through the guarded runner. Verify cancellation, dry run and observed outcomes.",
 			"dependencies": ["feat-012"],
 			"status": "in-progress",
-			"evidence": "scripts/voicedesk_flare.py maps exact phrases to approved IDs. Verified the guarded runner with stubbed launches. Live speech routing and window observation remain in the VoiceDesk client."
+			"evidence": "The shared command client and separate VoiceDesk branch support approved IDs, window reuse and receipt checks. Six offline speech cases passed with a simulated peer. Live desktop checks remain."
 		},
 		{
 			"id": "feat-014",

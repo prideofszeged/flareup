@@ -50,13 +50,19 @@ Placeholders, shell commands, arbitrary executables, file operations, key inject
 
 ## VoiceDesk client
 
-Keep the exact phrase-to-ID mapping in VoiceDesk. Use its existing lock, cancellation and dry-run guards. Pass a fixed argument vector to its runner, for example `ctx.runner.run(["flare", "command", "run", approved_id], timeout=8)`. Never derive the ID by splicing in transcript text. Do not fall back to another launcher on an uncertain result. For dry run, show the mapped action locally without invoking `run`. Keep existing window detection for an already running application.
+In the VoiceDesk build with **Settings → Privacy → Flare voice bindings**, add the exact ID from Flare next to each phrase. The corresponding optional VoiceDesk configuration looks like this. Replace the examples with your approved IDs.
 
-[The reference adapter](../scripts/voicedesk_flare.py) accepts a guarded runner, a phrase and a local map. For example, with an approved Firefox ID:
-
-```python
-bindings = {"open firefox": "desktop:firefox_firefox.desktop"}
-outcome = dispatch(ctx.runner, phrase, bindings)
+```toml
+[flare_bindings]
+"open firefox" = "desktop:firefox_firefox.desktop"
+"run workflow morning" = "automation:run:example-morning-id"
 ```
 
-It rejects unmatched or ambiguous phrases, honors dry runs and reports an uncertain result without retrying. Wiring the adapter into the separate VoiceDesk application is a follow-up. The package check in `scripts/check-local-commands.py` uses a disposable profile, session bus and virtual display. It exercises the installed CLI with a harmless desktop entry and workflows that exercise delays and changes to a desktop entry.
+- Try **Open Firefox** in dry run first. VoiceDesk checks for existing windows before requesting a new launch. A dispatched launch still needs a window check.
+- For a first workflow test, save a trusted, enabled workflow with one fixed message. Approve it in Flare, then use its ID for the morning binding. Say **Start workflow morning** or **Run my workflow morning**. Check the name and ID before confirming. VoiceDesk rechecks the entry and polls the run receipt.
+- Use **List workflows** to see eligible entries. Unbound names require an exact match and a numbered choice when ambiguous. An explicit binding that no longer resolves cannot switch to another workflow with the same name.
+- Both editable starters are for use inside Flare. Folder and URL opens, download variables and clipboard writes are outside the v1 approval policy.
+
+[The shared Python client](../scripts/voicedesk_flare.py) sends fixed arguments through the VoiceDesk runner. A dry run sends no request. Lock and cancellation checks still apply. For an uncertain result, inspect Flare history before retrying. A cancellation after dispatch may leave a run in progress.
+
+The package check in `scripts/check-local-commands.py` exercises this client against the installed CLI with a disposable profile, session bus and virtual display. Speech recognition and desktop window observation are separate VoiceDesk checks.
