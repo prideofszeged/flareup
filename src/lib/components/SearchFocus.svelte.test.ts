@@ -92,7 +92,7 @@ describe('Keyboard focus when switching views', () => {
 		document.body.append(editor);
 		try {
 			editor.focus();
-			window.dispatchEvent(new Event('flare:activate'));
+			window.dispatchEvent(new Event('flareup:activate'));
 			await new Promise(requestAnimationFrame);
 			await tick();
 			expect(editor).toHaveFocus();
@@ -104,7 +104,7 @@ describe('Keyboard focus when switching views', () => {
 	it('does not override a new selection made while the launcher is reopening', async () => {
 		render(QuickKill);
 		const quit = (await screen.findAllByRole('button', { name: 'Quit' }))[0];
-		window.dispatchEvent(new Event('flare:activate'));
+		window.dispatchEvent(new Event('flareup:activate'));
 		quit.focus();
 		await new Promise(requestAnimationFrame);
 		await tick();
@@ -149,7 +149,7 @@ describe('Keyboard focus when switching views', () => {
 		await user.keyboard('term{Control>}k{/Control}');
 		const port = screen.getByRole('spinbutton');
 		expect(port).toHaveFocus();
-		window.dispatchEvent(new Event('flare:activate'));
+		window.dispatchEvent(new Event('flareup:activate'));
 		await new Promise(requestAnimationFrame);
 		expect(port).toHaveFocus();
 		port.blur();

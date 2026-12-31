@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { CompatibilityWarning, PluginInfo, Preference } from '@flare/protocol';
+	import type { CompatibilityWarning, PluginInfo, Preference } from '@flareup/protocol';
 	import { Input } from '$lib/components/ui/input';
 	import Icon from '$lib/components/Icon.svelte';
 	import { Checkbox } from '../ui/checkbox';

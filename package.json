@@ -1,7 +1,7 @@
 {
-	"name": "flare",
+	"name": "flareup",
 	"version": "1.5.0",
-	"description": "",
+	"description": "FlareUp desktop launcher and automation tools for Linux",
 	"type": "module",
 	"scripts": {
 		"dev": "vite dev",
@@ -20,7 +20,7 @@
 	},
 	"license": "MIT",
 	"dependencies": {
-		"@flare/protocol": "workspace:*",
+		"@flareup/protocol": "workspace:*",
 		"@fontsource-variable/inter": "^5.2.6",
 		"@tauri-apps/api": "~2.6.0",
 		"@tauri-apps/plugin-clipboard-manager": "~2.2.2",

@@ -60,8 +60,8 @@ pub async fn execute_action(
         ActionType::ClipboardSet { text } => execute_clipboard_set(text).await,
         ActionType::ClipboardAppend { text } => execute_clipboard_append(text).await,
         ActionType::Hud { title } => execute_hud(app_handle, title).await,
-        ActionType::FlareCommand { command_id, args } => {
-            execute_flare_command(app_handle, command_id, args.as_ref()).await
+        ActionType::FlareUpCommand { command_id, args } => {
+            execute_flareup_command(app_handle, command_id, args.as_ref()).await
         }
         ActionType::Window { command } => execute_window_command(command).await,
         ActionType::Process { command } => {
@@ -580,7 +580,7 @@ fn effective_shell_timeout(
     base.min(max_timeout_ms.max(1)).max(1)
 }
 
-async fn execute_flare_command(
+async fn execute_flareup_command(
     app_handle: &tauri::AppHandle,
     command_id: &str,
     _args: Option<&std::collections::HashMap<String, serde_json::Value>>,
@@ -589,7 +589,7 @@ async fn execute_flare_command(
     tracing::debug!(
         target: "automation",
         command_id = %command_id,
-        "Executing nested Flare command from automation"
+        "Executing nested FlareUp command from automation"
     );
     match command_id {
         "builtin:open-latest-download" => {
@@ -618,13 +618,15 @@ async fn execute_flare_command(
                 .ok_or_else(|| "Main window not found".to_string())?;
             window
                 .emit("execute-command", command_id.to_string())
-                .map_err(|e| format!("Failed to dispatch flare command '{}': {}", command_id, e))?;
+                .map_err(|e| {
+                    format!("Failed to dispatch FlareUp command '{}': {}", command_id, e)
+                })?;
         }
-        _ => return Err(format!("Unsupported flare command: {}", command_id)),
+        _ => return Err(format!("Unsupported FlareUp command: {}", command_id)),
     }
 
     Ok(StepOutput {
-        stdout: Some(format!("Flare command: {}", command_id)),
+        stdout: Some(format!("FlareUp command: {}", command_id)),
         stderr: None,
         exit_code: Some(0),
         duration_ms: Some(start.elapsed().as_millis() as u64),
@@ -658,7 +660,7 @@ fn action_type_name(action: &ActionType) -> &'static str {
         ActionType::ClipboardSet { .. } => "clipboardSet",
         ActionType::ClipboardAppend { .. } => "clipboardAppend",
         ActionType::Hud { .. } => "hud",
-        ActionType::FlareCommand { .. } => "flareCommand",
+        ActionType::FlareUpCommand { .. } => "flareupCommand",
         ActionType::Window { .. } => "window",
         ActionType::Process { .. } => "process",
     }

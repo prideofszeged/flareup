@@ -3,7 +3,7 @@ import type {
 	ComponentType,
 	ComponentProps,
 	Container,
-	FlareInstance,
+	FlareUpInstance,
 	TextInstance,
 	ParentInstance,
 	AnyInstance
@@ -120,7 +120,9 @@ function processProps(props: Record<string, unknown>) {
 	return { propsToSerialize, namedChildren };
 }
 
-function createInstanceFromElement(element: React.ReactElement): FlareInstance | FlareInstance[] {
+function createInstanceFromElement(
+	element: React.ReactElement
+): FlareUpInstance | FlareUpInstance[] {
 	if (element.type === undefined || element.type === React.Fragment) {
 		const props = element.props as { children?: ReactNode };
 		const childElements = React.Children.toArray(props.children);
@@ -157,7 +159,7 @@ function createInstanceFromElement(element: React.ReactElement): FlareInstance |
 
 	const { propsToSerialize, namedChildren } = processProps(props);
 
-	const instance: FlareInstance = {
+	const instance: FlareUpInstance = {
 		id,
 		type: componentType,
 		children: childInstances,
@@ -187,12 +189,12 @@ export const hostConfig: HostConfig<
 	ComponentType,
 	ComponentProps,
 	Container,
-	FlareInstance,
+	FlareUpInstance,
 	TextInstance,
 	never,
 	never,
 	never,
-	FlareInstance | TextInstance,
+	FlareUpInstance | TextInstance,
 	object,
 	never,
 	NodeJS.Timeout,
@@ -228,7 +230,7 @@ export const hostConfig: HostConfig<
 			typeof type === 'string' ? type : type.displayName || type.name || 'Anonymous';
 		const id = getNextInstanceId();
 
-		const instance: FlareInstance = {
+		const instance: FlareUpInstance = {
 			id,
 			type: componentType,
 			children: [],

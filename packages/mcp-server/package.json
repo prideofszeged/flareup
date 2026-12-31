@@ -1,7 +1,7 @@
 {
 	"name": "@flareup/mcp-server",
 	"version": "0.1.0",
-	"description": "MCP server for Flareup - enables AI assistants to interact with Flareup",
+	"description": "MCP server for FlareUp - enables AI assistants to interact with FlareUp",
 	"type": "module",
 	"main": "dist/index.js",
 	"scripts": {

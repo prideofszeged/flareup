@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "flare",
+  "productName": "FlareUp",
+  "mainBinaryName": "flareup",
   "version": "1.5.0",
-  "identifier": "dev.byteatatime.flare",
+  "identifier": "dev.byteatatime.flareup",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +13,7 @@
   "app": {
     "windows": [
       {
-        "title": "Flare",
+        "title": "FlareUp",
         "visible": true,
         "decorations": false,
         "alwaysOnTop": true,
@@ -26,6 +27,7 @@
       },
       {
         "label": "hud",
+        "title": "FlareUp",
         "url": "/hud",
         "visible": false,
         "decorations": false,
@@ -53,15 +55,21 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Keyboard launcher and automation tools for Linux",
     "icon": [
-      "icons/32x32.png",
       "icons/128x128.png",
+      "icons/16x16.png",
+      "icons/24x24.png",
+      "icons/32x32.png",
+      "icons/48x48.png",
+      "icons/64x64.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/app"
+      "binaries/flareup-host"
     ],
     "resources": [
       "SoulverWrapper/Vendor/SoulverCore-linux/*",

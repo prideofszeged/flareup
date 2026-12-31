@@ -8,7 +8,7 @@ importers:
 
   .:
     dependencies:
-      '@flare/protocol':
+      '@flareup/protocol':
         specifier: workspace:*
         version: link:packages/protocol
       '@fontsource-variable/inter':
@@ -218,7 +218,7 @@ importers:
 
   sidecar:
     dependencies:
-      '@flare/protocol':
+      '@flareup/protocol':
         specifier: workspace:*
         version: link:../packages/protocol
       msgpackr:

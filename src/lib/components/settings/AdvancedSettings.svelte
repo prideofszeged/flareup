@@ -163,11 +163,11 @@
 
 	<SettingSection
 		title="System Integration"
-		description="Configure how Flareup integrates with your system"
+		description="Configure how FlareUp integrates with your system"
 	>
 		<SettingItem
 			label="Auto-Start on Login"
-			description="Launch Flareup automatically when you log in"
+			description="Launch FlareUp automatically when you log in"
 		>
 			{#snippet control()}
 				<Checkbox

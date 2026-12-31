@@ -1,4 +1,4 @@
-name: Prepare Flare native build
+name: Prepare FlareUp native build
 description: Set up the locked Rust dependencies, Node sidecar and Linux Swift runtime on Ubuntu 24.04
 outputs:
   library-path:
@@ -34,13 +34,13 @@ runs:
     - name: Restore Swift runtime and wrapper
       uses: actions/cache@v4
       with:
-        path: ${{ runner.temp }}/flare-swift
-        key: flare-swift-6.1.2-ubuntu24-${{ runner.arch }}-${{ hashFiles('.github/actions/native/action.yml', 'src-tauri/SoulverWrapper/**') }}
+        path: ${{ runner.temp }}/flareup-swift
+        key: flareup-swift-6.1.2-ubuntu24-${{ runner.arch }}-${{ hashFiles('.github/actions/native/action.yml', 'src-tauri/SoulverWrapper/**') }}
     - name: Validate Swift cache
       id: swift-cache
       shell: bash
       run: |
-        cache="$RUNNER_TEMP/flare-swift"
+        cache="$RUNNER_TEMP/flareup-swift"
         if [[ -s "$cache/libSoulverWrapper.so" && -s "$cache/runtime/libswiftCore.so" && -s "$cache/SHA256SUMS" ]] &&
            (cd "$cache" && sha256sum --check --quiet SHA256SUMS); then
           echo "valid=true" >> "$GITHUB_OUTPUT"
@@ -53,7 +53,7 @@ runs:
       if: steps.swift-cache.outputs.valid != 'true'
       shell: bash
       run: |
-        cache="$RUNNER_TEMP/flare-swift"
+        cache="$RUNNER_TEMP/flareup-swift"
         rm -rf -- "$cache"
         mkdir -p "$cache/runtime"
         libdir="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeLibraryPaths"][0])')"
@@ -68,11 +68,11 @@ runs:
       shell: bash
       run: |
         cd src-tauri/SoulverWrapper
-        cache="$RUNNER_TEMP/flare-swift"
+        cache="$RUNNER_TEMP/flareup-swift"
         mkdir -p .build/release
         cp "$cache/libSoulverWrapper.so" .build/release/
         cp -n "$cache/runtime/"*.so Vendor/SoulverCore-linux/
         export LD_LIBRARY_PATH="$PWD/.build/release:$PWD/Vendor/SoulverCore-linux"
-        ldd .build/release/libSoulverWrapper.so | tee "$RUNNER_TEMP/flare-links"
-        if grep -q 'not found' "$RUNNER_TEMP/flare-links"; then exit 1; fi
+        ldd .build/release/libSoulverWrapper.so | tee "$RUNNER_TEMP/flareup-links"
+        if grep -q 'not found' "$RUNNER_TEMP/flareup-links"; then exit 1; fi
         echo "path=$LD_LIBRARY_PATH" >> "$GITHUB_OUTPUT"

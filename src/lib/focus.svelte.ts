@@ -94,7 +94,7 @@ export function focusPrimary(input: HTMLInputElement, recoverOnBlur = false) {
 	}
 
 	void focus(true);
-	window.addEventListener('flare:activate', activate);
+	window.addEventListener('flareup:activate', activate);
 	if (recoverOnBlur) {
 		afterLayout();
 		input.addEventListener('blur', afterLayout);
@@ -108,7 +108,7 @@ export function focusPrimary(input: HTMLInputElement, recoverOnBlur = false) {
 			cancelRecovery();
 			input.removeEventListener('blur', afterLayout);
 			window.removeEventListener('blur', cancelRecovery);
-			window.removeEventListener('flare:activate', activate);
+			window.removeEventListener('flareup:activate', activate);
 			window.removeEventListener('focus', recover);
 			document.removeEventListener('visibilitychange', recover);
 		}

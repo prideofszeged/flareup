@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PluginInfo } from '@flare/protocol';
+	import type { PluginInfo } from '@flareup/protocol';
 	import { APP_VERSION } from '$lib/version';
 	import Calculator from '$lib/components/Calculator.svelte';
 	import BaseList from '$lib/components/BaseList.svelte';

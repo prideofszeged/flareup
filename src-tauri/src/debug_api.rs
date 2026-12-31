@@ -257,7 +257,7 @@ impl<T: Serialize> ApiResponse<T> {
 // Track when the server started
 static START_TIME: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// GET /health - Check if Flareup is running
+/// GET /health - Check if FlareUp is running
 async fn health() -> Json<HealthResponse> {
     let uptime = START_TIME.get().map(|t| t.elapsed().as_secs()).unwrap_or(0);
 
@@ -569,7 +569,7 @@ async fn execute_command(
 /// GET / - API index with available endpoints
 async fn index() -> Json<Value> {
     Json(json!({
-        "name": "Flareup Debug API",
+        "name": "FlareUp Debug API",
         "version": env!("CARGO_PKG_VERSION"),
         "endpoints": {
             "GET /": "This index",

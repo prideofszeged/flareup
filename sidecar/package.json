@@ -6,7 +6,7 @@
 	"scripts": {
 		"test": "echo \"Error: no test specified\" && exit 1",
 		"build": "esbuild src/index.ts --bundle --outfile=dist/index.js --platform=node && pkg dist/index.js --output app --public --sea && pnpm rename",
-		"rename": "mkdir -p ../src-tauri/binaries && mv \"app$([[ \"$OSTYPE\" =~ msys|win32 ]] && echo .exe)\" \"../src-tauri/binaries/app-$(rustc -vV | awk '/host:/ {print $2}')$([[ \"$OSTYPE\" =~ msys|win32 ]] && echo .exe)\"",
+		"rename": "mkdir -p ../src-tauri/binaries && mv \"app$([[ \"$OSTYPE\" =~ msys|win32 ]] && echo .exe)\" \"../src-tauri/binaries/flareup-host-$(rustc -vV | awk '/host:/ {print $2}')$([[ \"$OSTYPE\" =~ msys|win32 ]] && echo .exe)\"",
 		"check": "tsc --noEmit"
 	},
 	"keywords": [],
@@ -23,7 +23,7 @@
 		"typescript": "^5.8.3"
 	},
 	"dependencies": {
-		"@flare/protocol": "workspace:*",
+		"@flareup/protocol": "workspace:*",
 		"msgpackr": "^1.11.4",
 		"pako": "^2.1.0",
 		"react": "^19.1.0",

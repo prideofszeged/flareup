@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import type { PluginInfo } from '@flare/protocol';
+	import type { PluginInfo } from '@flareup/protocol';
 	import { onMount } from 'svelte';
 
 	interface HotkeyConfig {

@@ -819,7 +819,7 @@ impl AutomationManager {
         serde_json::to_string_pretty(&serde_json::json!({
             "schemaVersion": 1,
             "exportedAt": chrono::Utc::now().to_rfc3339(),
-            "source": "flare",
+            "source": "flareup",
             "automations": automations,
         }))
         .map_err(|e| e.to_string())

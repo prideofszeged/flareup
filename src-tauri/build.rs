@@ -115,7 +115,7 @@ fn emit_cli_version(repo_root: &Path) {
         format!("g{short_sha}")
     };
 
-    println!("cargo:rustc-env=FLARE_CLI_VERSION={package_version}+{build_id}");
+    println!("cargo:rustc-env=FLAREUP_CLI_VERSION={package_version}+{build_id}");
 }
 
 /// Build script entry point for native Soulver linking and rpath configuration.
@@ -146,8 +146,10 @@ fn main() {
 
     println!("cargo:rustc-link-lib=SoulverWrapper");
 
-    // Deployed/bundled app rpath (deb installs libs to /usr/lib/flare/...)
-    println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/flare/SoulverWrapper/.build/release");
+    // Deployed/bundled app rpath (deb installs libs to /usr/lib/flareup/...)
+    println!(
+        "cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/flareup/SoulverWrapper/.build/release"
+    );
 
     // Dev-time rpaths are intentionally embedded to support running binaries
     // directly from target/{debug,release} during local development.

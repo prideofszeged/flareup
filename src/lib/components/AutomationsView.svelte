@@ -40,7 +40,7 @@
 		| 'clipboardSet'
 		| 'clipboardAppend'
 		| 'hud'
-		| 'flareCommand'
+		| 'flareupCommand'
 		| 'window'
 		| 'process'
 		| 'raw';
@@ -58,8 +58,8 @@
 		target: string;
 		targetType: 'url' | 'file' | 'folder' | 'app';
 		hudTitle: string;
-		flareCommandId: string;
-		flareArgsJson: string;
+		flareupCommandId: string;
+		flareupArgsJson: string;
 		windowCommand: 'snapActiveWindow';
 		processMode: 'pid' | 'port';
 		processPid: number;
@@ -165,8 +165,8 @@
 			target: '',
 			targetType: 'url',
 			hudTitle: 'Done',
-			flareCommandId: 'builtin:copy-latest-download',
-			flareArgsJson: '{}',
+			flareupCommandId: 'builtin:copy-latest-download',
+			flareupArgsJson: '{}',
 			windowCommand: 'snapActiveWindow',
 			processMode: 'pid',
 			processPid: 0,
@@ -395,13 +395,13 @@
 					hudTitle: String((payload.hud as Record<string, unknown>).title ?? '')
 				};
 			}
-			if (typeof payload.flareCommand === 'object' && payload.flareCommand) {
-				const flare = payload.flareCommand as Record<string, unknown>;
+			if (typeof payload.flareupCommand === 'object' && payload.flareupCommand) {
+				const command = payload.flareupCommand as Record<string, unknown>;
 				return {
 					...base,
-					kind: 'flareCommand',
-					flareCommandId: String(flare.commandId ?? ''),
-					flareArgsJson: JSON.stringify(flare.args ?? {}, null, 2)
+					kind: 'flareupCommand',
+					flareupCommandId: String(command.commandId ?? ''),
+					flareupArgsJson: JSON.stringify(command.args ?? {}, null, 2)
 				};
 			}
 			if (typeof payload.window === 'object' && payload.window) {
@@ -502,16 +502,16 @@
 				return { clipboardAppend: { text: action.text } };
 			case 'hud':
 				return { hud: { title: action.hudTitle } };
-			case 'flareCommand': {
+			case 'flareupCommand': {
 				let args: unknown = {};
 				try {
-					args = JSON.parse(action.flareArgsJson || '{}');
+					args = JSON.parse(action.flareupArgsJson || '{}');
 				} catch {
 					args = {};
 				}
 				return {
-					flareCommand: {
-						commandId: action.flareCommandId,
+					flareupCommand: {
+						commandId: action.flareupCommandId,
 						args
 					}
 				};
@@ -1224,7 +1224,7 @@
 							<option value="open">Open</option>
 							<option value="clipboardSet">Clipboard Set</option>
 							<option value="clipboardAppend">Clipboard Append</option>
-							<option value="flareCommand">Flare Command</option>
+							<option value="flareupCommand">FlareUp Command</option>
 							<option value="window">Window</option>
 							<option value="process">Process</option>
 							<option value="raw">Raw JSON</option>
@@ -1265,7 +1265,7 @@
 									<option value="clipboardSet">clipboardSet</option>
 									<option value="clipboardAppend">clipboardAppend</option>
 									<option value="hud">hud</option>
-									<option value="flareCommand">flareCommand</option>
+									<option value="flareupCommand">FlareUp Command</option>
 									<option value="window">window</option>
 									<option value="process">process</option>
 									<option value="raw">raw</option>
@@ -1405,16 +1405,16 @@
 										</button>
 									{/each}
 								</div>
-							{:else if action.kind === 'flareCommand'}
+							{:else if action.kind === 'flareupCommand'}
 								<div class="grid grid-cols-2 gap-2">
 									<input
 										class="border-border bg-background col-span-2 rounded border px-2 py-1 text-xs"
-										bind:value={action.flareCommandId}
+										bind:value={action.flareupCommandId}
 										placeholder="Command id"
 									/>
 									<textarea
 										class="border-border bg-background col-span-2 min-h-[72px] rounded border px-2 py-1 font-mono text-xs"
-										bind:value={action.flareArgsJson}
+										bind:value={action.flareupArgsJson}
 									></textarea>
 								</div>
 							{:else if action.kind === 'window'}

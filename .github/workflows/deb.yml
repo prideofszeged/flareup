@@ -1,4 +1,4 @@
-name: Build development DEB
+name: Build FlareUp DEB
 
 on:
   workflow_dispatch:
@@ -54,17 +54,40 @@ jobs:
           revision="$(git rev-parse --short=8 HEAD)"
           version="$(node -p 'require("./package.json").version')"
           cd src-tauri/target/release/bundle/deb
-          deb="flare_${version}_amd64.deb"
-          test "$(dpkg-deb -f "$deb" Package)" = flare
+          deb="flareup_${version}_amd64.deb"
+          test "$(dpkg-deb -f "$deb" Package)" = flareup
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           dpkg-deb -x "$deb" unpacked
-          test -x unpacked/usr/bin/app
-          expected="flare $version+g$revision"
-          test "$(unpacked/usr/bin/flare --version)" = "$expected"
+          test -x unpacked/usr/bin/flareup-host
+          desktop=unpacked/usr/share/applications/flareup.desktop
+          grep -Fx 'Name=FlareUp' "$desktop"
+          grep -Fx 'Exec=flareup' "$desktop"
+          grep -Fx 'Icon=flareup' "$desktop"
+          test -s unpacked/usr/share/icons/hicolor/32x32/apps/flareup.png
+          test -f unpacked/usr/lib/flareup/SoulverWrapper/.build/release/libSoulverWrapper.so
+          expected="flareup $version+g$revision"
+          test "$(unpacked/usr/bin/flareup --version)" = "$expected"
           sudo apt-get install -y --no-remove "./$deb"
           sudo apt-get install -y --no-remove --reinstall "./$deb"
-          /usr/bin/flare --version
+          /usr/bin/flareup --version
+          test "$(/usr/bin/flareup --version)" = "$expected"
           test "$(/usr/bin/flare --version)" = "$expected"
+          # Install a minimal old package on this disposable runner to exercise
+          # the package-name transition and the login command it previously owned.
+          legacy="$RUNNER_TEMP/old-launcher"
+          mkdir -p "$legacy/DEBIAN" "$legacy/usr/bin" "$legacy/usr/share/applications"
+          printf '%s\n' 'Package: flare' 'Version: 1.5.0' 'Architecture: amd64' \
+            'Maintainer: CI <ci@example.com>' 'Description: Launcher upgrade fixture' > "$legacy/DEBIAN/control"
+          cp /usr/bin/false "$legacy/usr/bin/flare"
+          touch "$legacy/usr/share/applications/flare.desktop"
+          dpkg-deb --root-owner-group --build "$legacy" "$RUNNER_TEMP/previous.deb"
+          sudo dpkg --remove flareup
+          sudo dpkg --install "$RUNNER_TEMP/previous.deb"
+          test "$(LC_ALL=C apt-get -s install "./$deb" | awk '/^Remv / { print $2 }')" = flare
+          sudo apt-get install -y "./$deb"
+          test ! -e /usr/share/applications/flare.desktop
+          test "$(/usr/bin/flare --version)" = "$expected"
+          test "$(/usr/bin/flareup --version)" = "$expected"
           sha256sum "$deb" | tee SHA256SUMS
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check focus and typing on an isolated X11 display
@@ -74,7 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:
-          name: flare-${{ steps.package.outputs.revision }}-amd64
+          name: flareup-${{ steps.package.outputs.revision }}-amd64
           path: |
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/deb/SHA256SUMS

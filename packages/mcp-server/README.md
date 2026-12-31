@@ -1,12 +1,12 @@
 # @flareup/mcp-server
 
-MCP (Model Context Protocol) server for Flareup - enables AI assistants like Claude to interact with Flareup.
+MCP (Model Context Protocol) server for FlareUp - enables AI assistants like Claude to interact with FlareUp.
 
 ## What is This?
 
-This MCP server exposes Flareup's internal state through 13 tools that AI assistants can use to:
+This MCP server exposes FlareUp's internal state through 13 tools that AI assistants can use to:
 
-- Check if Flareup is running
+- Check if FlareUp is running
 - List installed apps, plugins, snippets, quicklinks
 - Query usage statistics (frecency data)
 - View application settings and configuration
@@ -18,7 +18,7 @@ This MCP server exposes Flareup's internal state through 13 tools that AI assist
 ### Running the Server
 
 ```bash
-# From the Flareup root directory
+# From the FlareUp root directory
 npx tsx packages/mcp-server/src/index.ts
 
 # Or use pnpm from the mcp-server directory
@@ -46,7 +46,7 @@ Add to your Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`
 ### Testing
 
 ```bash
-# From Flareup root
+# From FlareUp root
 ./test-mcp-server.sh
 ```
 
@@ -54,7 +54,7 @@ Add to your Claude Desktop config (`~/.config/Claude/claude_desktop_config.json`
 
 | Tool                      | Description                                     |
 | ------------------------- | ----------------------------------------------- |
-| `flareup_health`          | Check Flareup status and version                |
+| `flareup_health`          | Check FlareUp status and version                |
 | `flareup_list_apps`       | List all installed applications (192 apps)      |
 | `flareup_list_plugins`    | List discovered plugins/extensions (57 plugins) |
 | `flareup_list_snippets`   | List text expansion snippets                    |
@@ -77,11 +77,11 @@ MCP Protocol (stdio)
     ↓
 MCP Server (this package)
     ↓
-Flareup Client (HTTP wrapper)
+FlareUp Client (HTTP wrapper)
     ↓
-Flareup Debug API (:7266)
+FlareUp Debug API (:7266)
     ↓
-Flareup Backend (Rust/Tauri)
+FlareUp Backend (Rust/Tauri)
 ```
 
 ## Example Usage
@@ -89,7 +89,7 @@ Flareup Backend (Rust/Tauri)
 Once connected to an MCP client, you can ask:
 
 ```
-"Use flareup_health to check if Flareup is running"
+"Use flareup_health to check if FlareUp is running"
 "Use flareup_list_plugins to see what plugins are installed"
 "Use flareup_get_logs to show recent errors"
 "Use flareup_get_frecency to see most-used items"
@@ -153,12 +153,12 @@ just mcp-new-feature <feature_name>
 ## Requirements
 
 - Node.js 18+
-- Flareup running with debug API enabled (port 7266)
+- FlareUp running with debug API enabled (port 7266)
 - `@modelcontextprotocol/sdk` package
 
 ## License
 
-Same as Flareup main project.
+Same as FlareUp main project.
 
 ## See Also
 

@@ -3,7 +3,7 @@
     "app": {
         "windows": [
             {
-                "title": "Flare",
+                "title": "FlareUp",
                 "visible": true,
                 "decorations": false,
                 "alwaysOnTop": false,

@@ -40,7 +40,7 @@ impl GitHubClient {
             .header("Authorization", format!("Bearer {}", self.token))
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .header("User-Agent", "Flareup")
+            .header("User-Agent", "FlareUp")
     }
 
     /// Test the authentication by getting the current user

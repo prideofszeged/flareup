@@ -21,8 +21,9 @@ pub fn set_auto_start(enabled: bool) -> Result<(), String> {
             let desktop_entry = format!(
                 "[Desktop Entry]\n\
                 Type=Application\n\
-                Name=Flareup\n\
-                Comment=Raycast for Linux\n\
+                Name=FlareUp\n\
+                Icon=flareup\n\
+                Comment=Keyboard launcher and automation tools\n\
                 Exec={}\n\
                 Terminal=false\n\
                 Categories=Utility;\n\

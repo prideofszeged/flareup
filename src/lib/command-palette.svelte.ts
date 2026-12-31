@@ -1,4 +1,4 @@
-import type { PluginInfo } from '@flare/protocol';
+import type { PluginInfo } from '@flareup/protocol';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import Fuse from 'fuse.js';
@@ -425,8 +425,8 @@ export function useCommandPaletteActions({
 		if (item?.type !== 'plugin') return;
 		const plugin = item.data as PluginInfo;
 		const authorOrOwner =
-			plugin.owner === 'raycast'
-				? 'raycast'
+			plugin.owner === 'raycast' || plugin.owner === 'flareup'
+				? plugin.owner
 				: typeof plugin.author === 'string'
 					? plugin.author
 					: (plugin.author?.name ?? 'unknown');

@@ -364,5 +364,5 @@
 
 	<AiPresetsSettings />
 
-	<div class="text-muted-foreground mt-4 text-center text-xs">Flareup v{APP_VERSION}</div>
+	<div class="text-muted-foreground mt-4 text-center text-xs">FlareUp v{APP_VERSION}</div>
 </div>

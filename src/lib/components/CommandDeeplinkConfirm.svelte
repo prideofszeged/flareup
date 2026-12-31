@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PluginInfo } from '@flare/protocol';
+	import type { PluginInfo } from '@flareup/protocol';
 	import { Button } from './ui/button';
 	import Icon from './Icon.svelte';
 	import path from 'path';
@@ -24,7 +24,7 @@
 				Request to open {plugin.title}
 			</AlertDialog.Title>
 			<AlertDialog.Description class="text-center text-sm">
-				The command was triggered from outside of Flare. If you did not do this, please cancel the
+				The command was triggered from outside of FlareUp. If you did not do this, please cancel the
 				operation.
 			</AlertDialog.Description>
 		</AlertDialog.Header>

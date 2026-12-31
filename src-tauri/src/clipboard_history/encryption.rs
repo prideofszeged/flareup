@@ -2,6 +2,7 @@ use crate::error::AppError;
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 
+// Keep the original service so existing clipboard entries can still be decrypted.
 const KEYRING_SERVICE: &str = "dev.byteatatime.flare";
 const KEYRING_USERNAME: &str = "clipboard_history_key";
 

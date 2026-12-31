@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Use a new display, bus and profile. Never send keys to the desktop session.
 set -euo pipefail
-app=$(realpath -e "${1:-/usr/bin/flare}")
+app=$(realpath -e "${1:-/usr/bin/flareup}")
 profile=$(mktemp -d)
 cleanup() {
     # A D-Bus activated document portal can briefly retain its FUSE mount.
@@ -15,6 +15,8 @@ trap cleanup EXIT
 export HOME="$profile" XDG_RUNTIME_DIR="$profile/run" XDG_DATA_HOME="$profile/data"
 export XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$HOME/Downloads"
+# The existing user profile must be shared across the package rename.
+mkdir -p "$XDG_DATA_HOME/dev.byteatatime.flare"
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
 export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
@@ -90,14 +92,15 @@ wait_for 'window manager' wm_ready
 xmessage -title 'Focus fixture' 'Other application' &
 other=$!
 wait_for 'other window' switch_away
-RUST_LOG=flare_lib=debug "$app" >"$HOME/launcher.log" 2>&1 &
+RUST_LOG=flareup_lib=debug "$app" >"$HOME/launcher.log" 2>&1 &
 launcher=$!
 wait_for 'first activation' active
 main_id=$(xdotool getactivewindow)
 wait_for 'webview startup' query cold
+test "$XDG_DATA_HOME/dev.byteatatime.flareup/flareup.db" -ef "$XDG_DATA_HOME/dev.byteatatime.flare/flareup.db"
 echo 'PASS startup'
 
-# Pinning is the fresh profile default. Flare is still visible after switching.
+# Pinning is the fresh profile default. FlareUp is still visible after switching.
 switch_away
 sleep 0.25
 shortcut
@@ -116,7 +119,7 @@ check alreadyactive
 python3 - <<'PY'
 import os, sqlite3
 from pathlib import Path
-path = Path(os.environ["XDG_DATA_HOME"]) / "dev.byteatatime.flare/flareup.db"
+path = Path(os.environ["XDG_DATA_HOME"]) / "dev.byteatatime.flareup/flareup.db"
 with sqlite3.connect(path) as db:
     db.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings', ?, 0)",
                ('{"closeOnBlur":true}',))

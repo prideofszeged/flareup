@@ -3,8 +3,9 @@
 	import { appsStore, type App } from '$lib/apps.svelte';
 	import { uiStore } from '$lib/ui.svelte';
 	import SettingsView from '$lib/components/SettingsView.svelte';
-	import type { PluginInfo } from '@flare/protocol';
+	import type { PluginInfo } from '@flareup/protocol';
 	import { listen } from '@tauri-apps/api/event';
+	import flareupIcon from '../../src-tauri/icons/32x32.png?inline';
 	import { onMount } from 'svelte';
 	import CommandPalette from '$lib/components/command-palette/CommandPalette.svelte';
 	import PluginRunner from '$lib/components/PluginRunner.svelte';
@@ -62,7 +63,7 @@
 	const refreshAppsPlugin: PluginInfo = {
 		title: 'Refresh Applications',
 		description: 'Rescan installed applications, including Snap and Flatpak',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'applications',
 		pluginSlug: 'applications',
 		commandName: 'refresh',
@@ -70,13 +71,13 @@
 		icon: 'app-window-16',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const clipboardHistoryPlugin: PluginInfo = {
 		title: 'Clipboard History',
 		description: 'View, search, and manage your clipboard history',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'clipboard-history',
 		pluginSlug: 'clipboard-history',
 		commandName: 'clipboard-history',
@@ -84,7 +85,7 @@
 		icon: clipboardHistoryCommandIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const searchSnippetsPlugin: PluginInfo = {
@@ -98,27 +99,27 @@
 		icon: snippetIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const createQuicklinkPlugin: PluginInfo = {
 		title: 'Create Quicklink',
 		description: 'Create a new Quicklink',
-		pluginTitle: 'Flare',
-		pluginName: 'flare',
-		pluginSlug: 'flare',
+		pluginTitle: 'FlareUp',
+		pluginName: 'flareup',
+		pluginSlug: 'flareup',
 		commandName: 'create-quicklink',
 		pluginPath: 'builtin:create-quicklink',
 		icon: quicklinkIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const createSnippetPlugin: PluginInfo = {
 		title: 'Create Snippet',
 		description: 'Create a new snippet',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'snippets',
 		pluginSlug: 'snippets',
 		commandName: 'create-snippet',
@@ -126,13 +127,13 @@
 		icon: snippetIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const importSnippetsPlugin: PluginInfo = {
 		title: 'Import Snippets',
 		description: 'Import snippets from a JSON file',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'snippets',
 		pluginSlug: 'snippets',
 		commandName: 'import-snippets',
@@ -140,13 +141,13 @@
 		icon: snippetIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const fileSearchPlugin: PluginInfo = {
 		title: 'Search Files',
 		description: 'Find files and folders on your computer',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'file-search',
 		pluginSlug: 'file-search',
 		commandName: 'search-files',
@@ -154,13 +155,13 @@
 		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const jumpModePlugin: PluginInfo = {
 		title: 'Jump to File',
 		description: 'Fuzzy search and open any file (requires fd)',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'file-search',
 		pluginSlug: 'file-search',
 		commandName: 'jump-to-file',
@@ -168,7 +169,7 @@
 		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const aiChatPlugin: PluginInfo = {
@@ -182,13 +183,13 @@
 		icon: starsSquareIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const downloadsPlugin: PluginInfo = {
 		title: 'Downloads',
 		description: 'View and manage your recent downloads',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'downloads',
 		pluginSlug: 'downloads',
 		commandName: 'downloads',
@@ -196,13 +197,13 @@
 		icon: fileSearchCommandIcon, // reusing file search icon for now
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const automationsPlugin: PluginInfo = {
 		title: 'Automations',
 		description: 'Create, run, and manage desktop automations',
-		pluginTitle: 'Flare',
+		pluginTitle: 'FlareUp',
 		pluginName: 'automations',
 		pluginSlug: 'automations',
 		commandName: 'automations',
@@ -210,7 +211,7 @@
 		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const openLatestDownloadPlugin: PluginInfo = {
@@ -224,7 +225,7 @@
 		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const copyLatestDownloadPlugin: PluginInfo = {
@@ -238,21 +239,21 @@
 		icon: fileSearchCommandIcon,
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const settingsPlugin: PluginInfo = {
-		title: 'Flareup Settings',
-		description: 'Configure Flareup preferences and options',
-		pluginTitle: 'Flare',
-		pluginName: 'flare',
-		pluginSlug: 'flare',
+		title: 'FlareUp Settings',
+		description: 'Configure FlareUp preferences and options',
+		pluginTitle: 'FlareUp',
+		pluginName: 'flareup',
+		pluginSlug: 'flareup',
 		commandName: 'settings',
 		pluginPath: 'builtin:settings',
-		icon: storeCommandIcon, // reusing store icon for now
+		icon: flareupIcon,
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	// System Commands
@@ -267,7 +268,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const sleepPlugin: PluginInfo = {
@@ -281,7 +282,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const shutdownPlugin: PluginInfo = {
@@ -295,7 +296,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const restartPlugin: PluginInfo = {
@@ -309,7 +310,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const volumeUpPlugin: PluginInfo = {
@@ -323,7 +324,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const volumeDownPlugin: PluginInfo = {
@@ -337,7 +338,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const toggleMutePlugin: PluginInfo = {
@@ -351,7 +352,7 @@
 		icon: '', // TODO: Add icon
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const emptyTrashPlugin: PluginInfo = {
@@ -365,7 +366,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const processManagerPlugin: PluginInfo = {
@@ -379,7 +380,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const quickKillPlugin: PluginInfo = {
@@ -393,7 +394,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	// Window Management
@@ -408,7 +409,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapRightPlugin: PluginInfo = {
@@ -422,7 +423,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapTopPlugin: PluginInfo = {
@@ -436,7 +437,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapBottomPlugin: PluginInfo = {
@@ -450,7 +451,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapTopLeftPlugin: PluginInfo = {
@@ -464,7 +465,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapTopRightPlugin: PluginInfo = {
@@ -478,7 +479,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapBottomLeftPlugin: PluginInfo = {
@@ -492,7 +493,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const snapBottomRightPlugin: PluginInfo = {
@@ -506,7 +507,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const centerWindowPlugin: PluginInfo = {
@@ -520,7 +521,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const maximizeWindowPlugin: PluginInfo = {
@@ -534,7 +535,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	const almostMaximizePlugin: PluginInfo = {
@@ -548,7 +549,7 @@
 		icon: '',
 		preferences: [],
 		mode: 'no-view',
-		owner: 'flare'
+		owner: 'flareup'
 	};
 
 	let automationPlugins = $state<AutomationPlugin[]>([]);
@@ -616,7 +617,7 @@
 	onMount(() => {
 		// A visible, mounted launcher can be reopened without a DOM focus event.
 		const unlistenActivation = listen('launcher-activated', () => {
-			window.dispatchEvent(new Event('flare:activate'));
+			window.dispatchEvent(new Event('flareup:activate'));
 		});
 		const unlistenApps = listen<App[]>('applications-refreshed', ({ payload }) => {
 			if (!appsStore.isLoading) appsStore.rawApps = payload;
@@ -677,7 +678,7 @@
 							: undefined,
 					preferences: [],
 					mode: 'no-view',
-					owner: 'flare'
+					owner: 'flareup'
 				}));
 		} catch (e) {
 			console.error('Failed to load automations:', e);

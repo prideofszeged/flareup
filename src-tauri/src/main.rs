@@ -2,10 +2,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use clap::Parser;
-use flare_lib::dmenu::{Cli, Commands, DmenuSession};
+use flareup_lib::dmenu::{Cli, Commands, DmenuSession};
 
 fn main() {
     let cli = Cli::parse();
+    #[cfg(target_os = "linux")]
+    {
+        gtk::glib::set_application_name("FlareUp");
+        if let Some(root) = dirs::data_dir() {
+            if let Err(error) = flareup_lib::profile::use_existing_profile(&root) {
+                eprintln!("FlareUp could not open the existing profile: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
 
     match cli.command {
         Some(Commands::Dmenu {
@@ -16,7 +26,7 @@ fn main() {
             // dmenu mode: read items from stdin and launch minimal UI
             match DmenuSession::from_stdin(case_insensitive, prompt) {
                 Ok(session) => {
-                    flare_lib::run_dmenu(session);
+                    flareup_lib::run_dmenu(session);
                 }
                 Err(e) => {
                     eprintln!("Error reading from stdin: {}", e);
@@ -26,7 +36,7 @@ fn main() {
         }
         None => {
             // Normal launcher mode
-            flare_lib::run();
+            flareup_lib::run();
         }
     }
 }

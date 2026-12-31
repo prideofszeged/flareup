@@ -28,6 +28,8 @@ mod jump_mode;
 mod launcher_focus;
 mod oauth;
 mod process_management;
+#[cfg(target_os = "linux")]
+pub mod profile;
 mod quick_toggles;
 mod quicklinks;
 mod script_commands;
@@ -208,7 +210,7 @@ fn setup_background_refresh(app: tauri::AppHandle) {
 }
 
 // Present only in response to a launch request. A passive focus change
-// must never bring Flare back after the user switches to another app.
+// must never bring FlareUp back after the user switches to another app.
 fn request_main_window(app: &tauri::AppHandle, request: Request) {
     let Some(window) = app.get_webview_window("main") else {
         tracing::error!("Main window not found");
@@ -1003,11 +1005,14 @@ pub fn run() {
                 }
             }
 
-            let quit_i = MenuItem::with_id(app.handle(), "quit", "Quit", true, None::<&str>)?;
-            let show_i = MenuItem::with_id(app.handle(), "show", "Show Flare", true, None::<&str>)?;
+            let quit_i =
+                MenuItem::with_id(app.handle(), "quit", "Quit FlareUp", true, None::<&str>)?;
+            let show_i =
+                MenuItem::with_id(app.handle(), "show", "Show FlareUp", true, None::<&str>)?;
             let menu = Menu::with_items(app.handle(), &[&show_i, &quit_i])?;
 
             let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("FlareUp")
                 .menu(&menu)
                 .show_menu_on_left_click(false);
             if let Some(icon) = app.default_window_icon() {
@@ -1142,7 +1147,7 @@ pub fn run_dmenu(session: DmenuSession) {
     // Store the session in global state
     *DMENU_SESSION.lock().expect("dmenu session mutex poisoned") = Some(session);
 
-    tracing::info!("Starting Flare in dmenu mode");
+    tracing::info!("Starting FlareUp in dmenu mode");
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_os::init())

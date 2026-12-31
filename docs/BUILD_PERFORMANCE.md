@@ -1,4 +1,4 @@
-# Flare build performance
+# FlareUp build performance
 
 Measured 2026-12-26 on GitHub-hosted Linux runners. All three experiments checked out [the same application revision](https://github.com/prideofszeged/flareup/commit/2407f69a8c7ba415b0c6c5d9de894c64834eb4e5). These are job durations from start to completion. Queue time is excluded. Frontend and native tests run concurrently. Debian packaging is separate from the normal pull request checks.
 
@@ -16,7 +16,7 @@ Measured 2026-12-26 on GitHub-hosted Linux runners. All three experiments checke
 
 [Merge tests](https://github.com/prideofszeged/flareup/actions/runs/51987237389) · [Original package](https://github.com/prideofszeged/flareup/actions/runs/51987429792) · [First repeat](https://github.com/prideofszeged/flareup/actions/runs/51988780933) · [Second repeat](https://github.com/prideofszeged/flareup/actions/runs/51989127592) · [Benchmark workflow](https://github.com/prideofszeged/flareup/blob/892e77ccd7b14989be14337a5d187f97a7818541/.github/workflows/package-merged-flare.yml)
 
-The merge and packaging runs missed their Rust caches. The repeats reused compiled dependencies and rebuilt Flare. The first package included a two-second artifact upload. The repeats did not upload another installer. The second repeat passed a fresh install and a same-version reinstall. All three installed packages reported `flare 1.5.0+g2407f69a`. Both repeats passed all 42 frontend and 124 Rust tests. All Debian jobs used the same development packaging settings with LTO off, 16 code generation units and optimization level 2. The regular size-optimized release profile and nightly AppImage were not timed.
+The merge and packaging runs missed their Rust caches. The repeats reused compiled dependencies and rebuilt FlareUp. The first package included a two-second artifact upload. The repeats did not upload another installer. The second repeat passed a fresh install and a same-version reinstall. All three installed packages reported `flare 1.5.0+g2407f69a`. Both repeats passed all 42 frontend and 124 Rust tests. All Debian jobs used the same development packaging settings with LTO off, 16 code generation units and optimization level 2. The regular size-optimized release profile and nightly AppImage were not timed.
 
 Rust caching is already enabled in the standard CI workflow. A [previous warm PR](https://github.com/prideofszeged/flareup/actions/runs/51961642192) ran the native job in 2m 25s with a 20s Cargo test step. The merge job spent 129 seconds compiling and under a second running 124 tests. Removing tests would miss the bottleneck. One run per configuration is directional evidence. Runner load, cache transfer and package mirrors vary.
 

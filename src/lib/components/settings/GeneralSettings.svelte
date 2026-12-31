@@ -98,7 +98,7 @@
 <div class="h-full overflow-y-auto px-6 py-4">
 	<h2 class="mb-6 text-lg font-semibold">General Settings</h2>
 
-	<SettingSection title="Appearance" description="Customize how Flareup looks">
+	<SettingSection title="Appearance" description="Customize how FlareUp looks">
 		<SettingItem label="Theme">
 			{#snippet control()}
 				<Select.Root value={settings.theme} onValueChange={handleThemeChange} type="single">

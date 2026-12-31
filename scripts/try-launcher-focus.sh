@@ -7,13 +7,20 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 [[ $# == 0 || ( $# == 2 && ${1:-} == --ci && ${2:-} =~ ^[0-9]+$ ) ]] ||
     die 'Usage: bash scripts/try-launcher-focus.sh [--ci RUN_ID]'
 cd "$(dirname "$0")/.."
-[[ $(/usr/bin/flare --version) == 'flare 1.5.0+gb2075441' ]] ||
-    die 'Expected the original b2075441 package. No changes made.'
-[[ -x /usr/bin/app && -f /usr/lib/flare/SoulverWrapper/.build/release/libSoulverWrapper.so ]] ||
-    die 'The installed Flare package is incomplete.'
+installed=/usr/bin/flareup
+host=/usr/bin/flareup-host
+lib=/usr/lib/flareup
+if [[ ! -x $installed ]]; then
+    installed=/usr/bin/flare
+    host=/usr/bin/app
+    lib=/usr/lib/flare
+fi
+[[ -x $installed && -x $host && -f "$lib/SoulverWrapper/.build/release/libSoulverWrapper.so" ]] ||
+    die 'The installed launcher package is incomplete.'
+version=$(node -p 'require("./package.json").version')
 [[ -n ${DISPLAY:-} ]] && xprop -root _NET_ACTIVE_WINDOW >/dev/null ||
     die 'Run from a terminal in the Cinnamon X11 desktop session.'
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/flare-focus"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/flareup-preview"
 mkdir -p "$cache"
 stage=$(mktemp -d "$cache/build-XXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
@@ -24,13 +31,13 @@ if (( $# )); then
     sha=$(gh api "repos/$repo/actions/runs/$2" --jq '
         select(.conclusion == "success" and .event == "pull_request" and
             .head_repository.full_name == "prideofszeged/flareup" and
-            .head_branch == "codex/launcher-focus" and .path == ".github/workflows/deb.yml")
+            .head_branch == "codex/flareup-rename" and .path == ".github/workflows/deb.yml")
         | .head_sha')
-    [[ $sha =~ ^[0-9a-f]{40}$ ]] || die 'Expected a passing package run for the launcher focus branch.'
+    [[ $sha =~ ^[0-9a-f]{40}$ ]] || die 'Expected a passing package run for the FlareUp rename branch.'
     revision=${sha:0:8}
-    echo "Downloading Flare $revision from GitHub Actions run $2."
-    gh run download "$2" --repo "$repo" --name "flare-$revision-amd64" --dir "$stage"
-    name=flare_1.5.0_amd64.deb
+    echo "Downloading FlareUp $revision from GitHub Actions run $2."
+    gh run download "$2" --repo "$repo" --name "flareup-$revision-amd64" --dir "$stage"
+    name=flareup_${version}_amd64.deb
     deb="$stage/$name"
     read -r checksum file < "$stage/SHA256SUMS"
     [[ $file == "$name" && $checksum =~ ^[0-9a-f]{64}$ ]] || die 'Unexpected package manifest.'
@@ -40,9 +47,9 @@ else
     for tool in pnpm rustup xvfb-run xdotool xclip xwininfo xmessage dbus-run-session git patchelf; do
         command -v "$tool" >/dev/null || die "Missing $tool"
     done
-    [[ $(git branch --show-current) == codex/launcher-focus && -z $(git status --porcelain) ]] ||
+    [[ $(git branch --show-current) == codex/flareup-rename && -z $(git status --porcelain) ]] ||
         die 'The focus branch or local files have changed. No changes made.'
-    echo 'Building a preview. Flare will stay installed at its current version.'
+    echo 'Building a preview. The existing package stays installed.'
     deps=()
     for pkg in libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libayatana-appindicator3-dev; do
         if ! dpkg-query --show --showformat='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
@@ -65,26 +72,26 @@ else
     [[ $(git rev-parse --short=8 HEAD) == "$revision" ]] || die 'Branch changed during staging.'
     pnpm install --frozen-lockfile --prefer-offline
     mkdir -p src-tauri/binaries
-    cp /usr/bin/app src-tauri/binaries/app-x86_64-unknown-linux-gnu
-    cp -R /usr/lib/flare/SoulverWrapper/. src-tauri/SoulverWrapper/
+    cp "$host" src-tauri/binaries/flareup-host-x86_64-unknown-linux-gnu
+    cp -R "$lib/SoulverWrapper/." src-tauri/SoulverWrapper/
     export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
     LD_LIBRARY_PATH="$PWD/src-tauri/SoulverWrapper/.build/release:$PWD/src-tauri/SoulverWrapper/Vendor/SoulverCore-linux" \
         pnpm tauri build --ci --bundles deb -- --locked
-    deb=src-tauri/target/release/bundle/deb/flare_1.5.0_amd64.deb
+    deb=src-tauri/target/release/bundle/deb/flareup_${version}_amd64.deb
 fi
 dpkg-deb -x "$deb" "$stage/preview"
-preview="$stage/preview/usr/bin/flare"
-[[ $("$preview" --version) == "flare 1.5.0+g$revision" ]] || die 'Unexpected preview version.'
+preview="$stage/preview/usr/bin/flareup"
+[[ $("$preview" --version) == "flareup $version+g$revision" ]] || die 'Unexpected preview version.'
 if (( ! $# )); then
     echo 'Testing on a private X11 display before starting the preview.'
     bash scripts/check-launcher-focus.sh "$preview"
 fi
-cp "$deb" "$cache/flare-focus-$revision.deb"
-echo "Tested package saved to $cache/flare-focus-$revision.deb"
-if pgrep -x -u "$UID" flare >/dev/null; then
-    read -r -p 'Choose Quit from the Flare tray menu, then press Enter here. '
-    ! pgrep -x -u "$UID" flare >/dev/null || die 'Flare is still running. Preview not started.'
+cp "$deb" "$cache/flareup-preview-$revision.deb"
+echo "Tested package saved to $cache/flareup-preview-$revision.deb"
+if pgrep -x -u "$UID" 'flare(up)?' >/dev/null; then
+    read -r -p 'Choose Quit from the FlareUp tray menu, then press Enter here. '
+    ! pgrep -x -u "$UID" 'flare(up)?' >/dev/null || die 'FlareUp is still running. Preview not started.'
 fi
-echo 'Starting the preview. Quit it from the tray and run /usr/bin/flare to return to your installed build.'
+echo "Starting the preview. Quit it from the tray and run $installed to return to your installed build."
 "$preview"
