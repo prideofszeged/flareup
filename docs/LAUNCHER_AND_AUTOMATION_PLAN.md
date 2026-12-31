@@ -1,4 +1,4 @@
-# Flare implementation plan
+# FlareUp implementation plan
 
 **Baseline** [Merge of PR #7](https://github.com/prideofszeged/flareup/commit/2407f69a8c7ba415b0c6c5d9de894c64834eb4e5) · 2026-12-26 · source version 1.5.0
 

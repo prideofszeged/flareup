@@ -31,7 +31,7 @@ export const environment = {
 	extensionName: 'my-extension',
 	isDevelopment: true,
 	launchType: LaunchType.UserInitiated,
-	ownerOrAuthorName: 'Flare',
+	ownerOrAuthorName: 'FlareUp',
 	raycastVersion: '1.0.0',
 	supportPath: supportPath,
 	textSize: 'medium' as const,

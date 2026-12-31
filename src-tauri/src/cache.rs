@@ -8,7 +8,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 // Check before decoding so old bincode layouts cannot be mistaken for the new one.
-const CACHE_HEADER: &[u8] = b"FLARE-APPS-2\n";
+const CACHE_HEADER: &[u8] = b"FLAREUP-APPS-3\n";
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 struct SearchRoots {

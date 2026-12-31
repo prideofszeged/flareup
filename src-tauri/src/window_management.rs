@@ -49,7 +49,7 @@ fn get_x11_connection() -> Result<(RustConnection, usize), String> {
 }
 
 /// Get the currently active window
-fn get_active_window() -> Result<Window, String> {
+pub(crate) fn get_active_window() -> Result<Window, String> {
     let (conn, screen_num) = get_x11_connection()?;
     let screen = &conn.setup().roots[screen_num];
 
@@ -82,7 +82,7 @@ fn get_active_window() -> Result<Window, String> {
             reply.value[2],
             reply.value[3],
         ]);
-        tracing::info!("Active window ID: {}", window_id);
+        tracing::debug!("Active window ID: {}", window_id);
         Ok(window_id)
     } else {
         Err("No active window found".to_string())

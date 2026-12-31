@@ -7,7 +7,7 @@ set -e
 echo "🎬 MCP-Driven Development Demo"
 echo "================================"
 echo ""
-echo "This demo shows the power of using MCP to build Flareup itself."
+echo "This demo shows the power of using MCP to build FlareUp itself."
 echo ""
 
 # Colors
@@ -16,14 +16,14 @@ BLUE='\033[0;34m'
 YELLOW='\033[1;33m'
 NC='\033[0m'
 
-# Step 1: Check that Flareup is running
-echo -e "${BLUE}Step 1: Verify Flareup is running${NC}"
+# Step 1: Check that FlareUp is running
+echo -e "${BLUE}Step 1: Verify FlareUp is running${NC}"
 echo "-----------------------------------"
 if curl -s http://127.0.0.1:7266/health > /dev/null 2>&1; then
-    echo -e "${GREEN}✓${NC} Flareup debug API is running"
+    echo -e "${GREEN}✓${NC} FlareUp debug API is running"
     curl -s http://127.0.0.1:7266/health | jq -r '"  Version: \(.version), Uptime: \(.uptime_seconds)s"'
 else
-    echo -e "${YELLOW}!${NC} Flareup debug API not running. Start with 'just dev'"
+    echo -e "${YELLOW}!${NC} FlareUp debug API not running. Start with 'just dev'"
     exit 1
 fi
 echo ""
@@ -106,7 +106,7 @@ echo "================================"
 echo -e "${GREEN}✨ MCP-Driven Development = Development Nirvana${NC}"
 echo ""
 echo "Your AI assistant can now:"
-echo "  ✓ Inspect Flareup's state in real-time"
+echo "  ✓ Inspect FlareUp's state in real-time"
 echo "  ✓ Validate features without running the UI"
 echo "  ✓ Debug issues by querying logs and settings"
 echo "  ✓ Verify implementations match requirements"

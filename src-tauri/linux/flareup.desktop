@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FlareUp
+GenericName=Application Launcher
+Comment=Launch apps, run commands and automate tasks
+Exec=flareup
+Icon=flareup
+StartupWMClass=flareup
+Terminal=false
+Categories=Utility;
+MimeType=x-scheme-handler/raycast;

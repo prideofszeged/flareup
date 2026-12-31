@@ -495,7 +495,7 @@ pub async fn resolve_action_fields(
             target: resolve_variables(target, context).await?,
             target_type: target_type.clone(),
         }),
-        ActionType::FlareCommand { command_id, args } => Ok(ActionType::FlareCommand {
+        ActionType::FlareUpCommand { command_id, args } => Ok(ActionType::FlareUpCommand {
             command_id: command_id.clone(),
             args: match args.as_ref() {
                 Some(values) => {

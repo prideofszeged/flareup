@@ -1,4 +1,4 @@
-name: Verify Flare
+name: Verify FlareUp
 
 on:
   pull_request:

@@ -2,7 +2,7 @@ import { Command, type Child, open as shellOpen } from '@tauri-apps/plugin-shell
 import { Unpackr } from 'msgpackr';
 import { appsStore } from './apps.svelte';
 import { uiStore } from '$lib/ui.svelte';
-import { CommandSchema, SidecarMessageWithPluginsSchema, type ImageLike } from '@flare/protocol';
+import { CommandSchema, SidecarMessageWithPluginsSchema, type ImageLike } from '@flareup/protocol';
 import { invoke } from '@tauri-apps/api/core';
 import { appCacheDir, appLocalDataDir } from '@tauri-apps/api/path';
 import { listen } from '@tauri-apps/api/event';
@@ -48,7 +48,7 @@ class SidecarService {
 			const args: string[] = [];
 			args.push(`--data-dir=${await appLocalDataDir()}`);
 			args.push(`--cache-dir=${await appCacheDir()}`);
-			const command = Command.sidecar('binaries/app', args.length > 0 ? args : undefined, {
+			const command = Command.sidecar('binaries/flareup-host', args.length > 0 ? args : undefined, {
 				encoding: 'raw'
 			});
 

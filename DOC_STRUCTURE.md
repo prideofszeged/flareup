@@ -1,6 +1,6 @@
 # Documentation Structure
 
-This document explains the organization of planning and documentation in the Flareup project.
+This document explains the organization of planning and documentation in the FlareUp project.
 
 ## 📋 Active Documents (ROOT LEVEL)
 

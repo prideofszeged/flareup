@@ -4,7 +4,7 @@ description: MCP-Driven Development Workflow
 
 # MCP-Driven Development Workflow
 
-This workflow leverages the Flareup MCP server to enable AI-assisted feature development, testing, and validation. The meta approach: **use the MCP server to help build Flareup itself**.
+This workflow leverages the FlareUp MCP server to enable AI-assisted feature development, testing, and validation. The meta approach: **use the MCP server to help build FlareUp itself**.
 
 ## 🎯 Core Concept
 
@@ -160,7 +160,7 @@ graph LR
 
 ## 🛠️ Meta Development Commands
 
-### Query Flareup State During Development
+### Query FlareUp State During Development
 
 ```typescript
 // Ask Claude:
@@ -270,9 +270,9 @@ Review output for:
 
 The MCP server creates a **feedback loop** where:
 
-- AI helps build Flareup
-- Flareup exposes its state to AI
-- AI validates Flareup's behavior
+- AI helps build FlareUp
+- FlareUp exposes its state to AI
+- AI validates FlareUp's behavior
 - Cycle repeats with each feature
 
 This is **development nirvana**: your AI assistant can directly observe and interact with what you're building, providing real-time feedback and validation.
@@ -288,7 +288,7 @@ This is **development nirvana**: your AI assistant can directly observe and inte
 ## 🌟 Future Enhancements
 
 - [ ] Auto-generate MCP tools from Rust API definitions
-- [ ] MCP tool for running Flareup tests
+- [ ] MCP tool for running FlareUp tests
 - [ ] MCP-based integration test suite
 - [ ] Performance benchmarking via MCP
 - [ ] Auto-generate documentation from MCP tools

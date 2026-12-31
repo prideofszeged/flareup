@@ -3,7 +3,7 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import CommandPalette from './CommandPalette.svelte';
-import { type PluginInfo } from '@flare/protocol';
+import { type PluginInfo } from '@flareup/protocol';
 import type { App } from '$lib/apps.svelte';
 import type { Quicklink } from '$lib/quicklinks.svelte';
 import { focusManager } from '$lib/focus.svelte';
@@ -163,7 +163,7 @@ describe('CommandPalette.svelte', () => {
 			await new Promise(requestAnimationFrame);
 			expect(pin).toHaveFocus();
 
-			window.dispatchEvent(new Event('flare:activate'));
+			window.dispatchEvent(new Event('flareup:activate'));
 			await user.keyboard('fire');
 			expect(input).toHaveFocus();
 			expect(input).toHaveValue('fire');
@@ -183,7 +183,7 @@ describe('CommandPalette.svelte', () => {
 			pin.focus();
 			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
 			try {
-				window.dispatchEvent(new Event('flare:activate'));
+				window.dispatchEvent(new Event('flareup:activate'));
 				await new Promise(requestAnimationFrame);
 				expect(pin).toHaveFocus();
 			} finally {
@@ -438,7 +438,7 @@ describe('CommandPalette.svelte', () => {
 			await user.keyboard('{Enter}');
 			await waitFor(() => expect(argumentInput).toHaveFocus());
 
-			window.dispatchEvent(new Event('flare:activate'));
+			window.dispatchEvent(new Event('flareup:activate'));
 			await user.keyboard('abc');
 			expect(argumentInput).toHaveValue('abc');
 			const mainInput = screen.getByPlaceholderText(complexQuicklink.name);

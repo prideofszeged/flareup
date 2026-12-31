@@ -9,11 +9,11 @@ export interface BaseInstance {
 	_internalFiber?: Reconciler.Fiber;
 }
 
-export interface FlareInstance extends BaseInstance {
+export interface FlareUpInstance extends BaseInstance {
 	type: ComponentType;
 	props: ComponentProps;
 	_unserializedProps?: ComponentProps;
-	children: (FlareInstance | TextInstance)[];
+	children: (FlareUpInstance | TextInstance)[];
 	namedChildren?: { [key: string]: number };
 }
 
@@ -24,11 +24,11 @@ export interface TextInstance extends BaseInstance {
 
 export interface Container {
 	id: 'root';
-	children: (FlareInstance | TextInstance)[];
+	children: (FlareUpInstance | TextInstance)[];
 }
 
-export type AnyInstance = FlareInstance | TextInstance;
-export type ParentInstance = FlareInstance | Container;
+export type AnyInstance = FlareUpInstance | TextInstance;
+export type ParentInstance = FlareUpInstance | Container;
 export type UpdatePayload = Record<string, unknown>;
 
 export interface SerializedReactElement {

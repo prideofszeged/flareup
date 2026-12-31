@@ -1,4 +1,4 @@
-import { ImageLikeSchema } from '@flare/protocol';
+import { ImageLikeSchema } from '@flareup/protocol';
 import { z } from 'zod/v4';
 import { ColorLikeSchema } from './color';
 

@@ -7,8 +7,8 @@ pub enum Request {
 }
 
 impl Request {
-    pub fn should_hide(self, visible: bool, focused: bool) -> bool {
-        self == Self::Toggle && visible && focused
+    pub fn should_hide(self, visible: bool, focused: bool, wm_active: Option<bool>) -> bool {
+        self == Self::Toggle && visible && wm_active.unwrap_or(focused)
     }
 }
 
@@ -35,13 +35,21 @@ mod tests {
     fn only_the_shortcut_can_dismiss_an_active_launcher() {
         for visible in [false, true] {
             for focused in [false, true] {
-                assert!(!Request::Open.should_hide(visible, focused));
+                assert!(!Request::Open.should_hide(visible, focused, None));
                 assert_eq!(
-                    Request::Toggle.should_hide(visible, focused),
+                    Request::Toggle.should_hide(visible, focused, None),
                     visible && focused
                 );
             }
         }
+    }
+
+    #[test]
+    fn shortcut_grab_does_not_override_window_manager_activation() {
+        assert!(Request::Toggle.should_hide(true, false, Some(true)));
+        assert!(!Request::Toggle.should_hide(true, true, Some(false)));
+        assert!(!Request::Toggle.should_hide(false, true, Some(true)));
+        assert!(!Request::Open.should_hide(true, true, Some(true)));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 ## Overview
 
-The extension compatibility layer provides Linux equivalents for macOS-specific APIs commonly used in Raycast extensions. This allows many Raycast extensions to run on Flareup without modification.
+The extension compatibility layer provides Linux equivalents for macOS-specific APIs commonly used in Raycast extensions. This allows many Raycast extensions to run on FlareUp without modification.
 
 ## Features
 
@@ -42,13 +42,13 @@ Provides cross-platform system information:
 
 ## Usage in Extensions
 
-Extensions using macOS-specific APIs will automatically use the shims when running on Flareup:
+Extensions using macOS-specific APIs will automatically use the shims when running on FlareUp:
 
 ```typescript
 import { runAppleScript } from '@raycast/api';
 
 // This will work on Linux through the shim layer
-await runAppleScript('display notification "Hello" with title "Flareup"');
+await runAppleScript('display notification "Hello" with title "FlareUp"');
 ```
 
 ## API Reference
@@ -88,7 +88,7 @@ const sysInfo = await getSystemInfo();
 
 1. **Complex AppleScript**: Only common patterns are supported. Complex scripts with conditionals, loops, or custom handlers will not work.
 
-2. **Native Binaries**: Extensions that bundle macOS-specific binaries (Mach-O format) cannot be shimmed. Flareup will detect these at install time and warn you.
+2. **Native Binaries**: Extensions that bundle macOS-specific binaries (Mach-O format) cannot be shimmed. FlareUp will detect these at install time and warn you.
 
 3. **System-Specific Features**: Some macOS features have no Linux equivalent (e.g., specific Finder operations, macOS-only system preferences).
 
@@ -100,7 +100,7 @@ const sysInfo = await getSystemInfo();
 
 ## Extension Compatibility Heuristics
 
-When installing extensions, Flareup runs heuristic checks to detect potential incompatibilities:
+When installing extensions, FlareUp runs heuristic checks to detect potential incompatibilities:
 
 1. **Mach-O Binary Detection**: Warns if macOS-only executable files are found in the extension
 2. **AppleScript Detection**: Warns if `runAppleScript` is used
@@ -113,7 +113,7 @@ Users are prompted to confirm installation if potential issues are detected.
 Run the Rust tests:
 
 ```bash
-cargo test --package flare --lib extension_shims::tests
+cargo test --package flareup --lib extension_shims::tests
 ```
 
 ## Future Enhancements

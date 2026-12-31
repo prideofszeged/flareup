@@ -1,8 +1,8 @@
 #!/bin/bash
-# Test script for Flareup MCP Server
+# Test script for FlareUp MCP Server
 # This script tests all MCP server endpoints through the underlying HTTP debug API
 
-echo "🔍 Flareup MCP Server Health Check"
+echo "🔍 FlareUp MCP Server Health Check"
 echo "===================================="
 echo ""
 
@@ -75,9 +75,9 @@ echo "--------------------"
 echo -n "Testing MCP server startup... "
 cd "$(dirname "$0")"
 timeout 2 pnpm --dir packages/mcp-server dev < /dev/null > /tmp/mcp-test.log 2>&1
-if grep -q "Flareup MCP server started" /tmp/mcp-test.log 2>/dev/null; then
+if grep -q "FlareUp MCP server started" /tmp/mcp-test.log 2>/dev/null; then
     echo -e "${GREEN}✓${NC} Server starts successfully"
-    echo "  → Log: $(grep "Flareup MCP server started" /tmp/mcp-test.log)"
+    echo "  → Log: $(grep "FlareUp MCP server started" /tmp/mcp-test.log)"
 else
     echo -e "${YELLOW}⚠${NC}  Could not verify server startup"
     echo "  → Check /tmp/mcp-test.log for details"

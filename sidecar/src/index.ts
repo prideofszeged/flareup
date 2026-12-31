@@ -4,7 +4,7 @@ import { runPlugin } from './plugin';
 import { instances, navigationStack, toasts, browserExtensionState } from './state';
 import { batchedUpdates, updateContainer } from './reconciler';
 import { preferencesStore } from './preferences';
-import type { FlareInstance } from './types';
+import type { FlareUpInstance } from './types';
 import { handleResponse } from './api/rpc';
 import { handleOAuthResponse, handleTokenResponse } from './api/oauth';
 import { handleAiStreamChunk, handleAiStreamEnd, handleAiStreamError } from './api/ai';
@@ -118,9 +118,9 @@ rl.on('line', (line) => {
 						return;
 					}
 
-					const flareInstance = instance as FlareInstance;
+					const flareupInstance = instance as FlareUpInstance;
 
-					const props = flareInstance._unserializedProps;
+					const props = flareupInstance._unserializedProps;
 					const handler = props?.[handlerName];
 
 					if (typeof handler === 'function') {

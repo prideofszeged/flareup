@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { PluginInfo } from '@flare/protocol';
+	import type { PluginInfo } from '@flareup/protocol';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import AiSettings from './settings/AiSettings.svelte';
 	import HotkeysSettings from './HotkeysSettings.svelte';

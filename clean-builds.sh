@@ -1,12 +1,12 @@
 #!/bin/bash
-# Flareup Build Cache Cleanup Script
+# FlareUp Build Cache Cleanup Script
 
 set -e
 
 cd ~/scratch/flareup
 
 echo "================================"
-echo "Flareup Build Cache Cleanup"
+echo "FlareUp Build Cache Cleanup"
 echo "================================"
 echo ""
 

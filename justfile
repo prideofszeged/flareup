@@ -1,4 +1,4 @@
-# Flare Build System
+# FlareUp Build System
 # Run `just --list` to see available recipes
 
 # ============================================================================
@@ -206,10 +206,10 @@ build-deb: check-deps sidecar swift
     
     echo ""
     echo "✅ Build complete!"
-    echo "DEB package: {{deb_dir}}/flare_{{version}}_amd64.deb"
+    echo "DEB package: {{deb_dir}}/flareup_{{version}}_amd64.deb"
     echo ""
     echo "To install:"
-    echo "  sudo apt install --reinstall -y {{deb_dir}}/flare_{{version}}_amd64.deb"
+    echo "  sudo apt install --reinstall ./{{deb_dir}}/flareup_{{version}}_amd64.deb"
 
 # Build RPM package only
 [group('build')]
@@ -269,7 +269,7 @@ build-deb-fast: check-deps sidecar swift
     
     echo ""
     echo "✅ Build complete!"
-    echo "DEB package: {{deb_dir}}/flare_{{version}}_amd64.deb"
+    echo "DEB package: {{deb_dir}}/flareup_{{version}}_amd64.deb"
 
 # ============================================================================
 # Install & Run
@@ -281,9 +281,9 @@ install: build
     #!/usr/bin/env bash
     set -e
     
-    echo "📥 Installing Flare..."
+    echo "📥 Installing FlareUp..."
     
-    APPIMAGE=$(find {{appimage_dir}} -name "*.AppImage" -type f 2>/dev/null | head -1)
+    APPIMAGE=$(find {{appimage_dir}} -name "flareup_{{version}}_*.AppImage" -type f 2>/dev/null | head -1)
     
     if [ -z "$APPIMAGE" ]; then
         echo "❌ No AppImage found. Build may have failed."
@@ -294,30 +294,30 @@ install: build
     
     # Kill any running instances
     echo "🛑 Stopping any running instances..."
-    pkill -f "flare.AppImage" || true
+    pkill -u "$UID" -f "^{{local_bin}}/flareup[.]AppImage( |$)" || true
     sleep 1
     
     # Copy and make executable
-    echo "📋 Copying to {{local_bin}}/flare.AppImage..."
-    cp "$APPIMAGE" "{{local_bin}}/flare.AppImage"
-    chmod +x "{{local_bin}}/flare.AppImage"
+    echo "📋 Copying to {{local_bin}}/flareup.AppImage..."
+    cp "$APPIMAGE" "{{local_bin}}/flareup.AppImage"
+    chmod +x "{{local_bin}}/flareup.AppImage"
     
     echo ""
     echo "✅ Installation complete!"
-    echo "Installed to: {{local_bin}}/flare.AppImage"
+    echo "Installed to: {{local_bin}}/flareup.AppImage"
 
 # Build DEB and install via apt (resolves dependencies)
 [group('run')]
 install-deb: build-deb
     #!/usr/bin/env bash
     set -e
-    DEB="{{deb_dir}}/flare_{{version}}_amd64.deb"
+    DEB="{{deb_dir}}/flareup_{{version}}_amd64.deb"
     if [ ! -f "$DEB" ]; then
         echo "❌ No .deb found at $DEB"
         exit 1
     fi
     echo "📦 Installing $DEB..."
-    sudo apt install --reinstall -y "$DEB"
+    sudo apt install --reinstall "./$DEB"
     echo "✅ Installed via apt"
 
 # Run the installed AppImage
@@ -326,14 +326,14 @@ run:
     #!/usr/bin/env bash
     set -e
     
-    if [ ! -f "{{local_bin}}/flare.AppImage" ]; then
-        echo "❌ Flare not installed at {{local_bin}}/flare.AppImage"
+    if [ ! -f "{{local_bin}}/flareup.AppImage" ]; then
+        echo "❌ FlareUp not installed at {{local_bin}}/flareup.AppImage"
         echo "Run: just install"
         exit 1
     fi
     
-    echo "🚀 Starting Flare..."
-    exec "{{local_bin}}/flare.AppImage"
+    echo "🚀 Starting FlareUp..."
+    exec "{{local_bin}}/flareup.AppImage"
 
 # Build, install, and run (full pipeline)
 [group('run')]
@@ -380,7 +380,7 @@ test:
 mcp-health:
     #!/usr/bin/env bash
     set -e
-    echo "🔍 Testing Flareup MCP server..."
+    echo "🔍 Testing FlareUp MCP server..."
     ./test-mcp-server.sh
 
 # Scaffold a new MCP-enabled feature
@@ -395,14 +395,14 @@ mcp-new-feature FEATURE_NAME:
 mcp-start:
     #!/usr/bin/env bash
     set -e
-    echo "🚀 Starting Flareup MCP server..."
+    echo "🚀 Starting FlareUp MCP server..."
     cd packages/mcp-server && pnpm dev
 
 # Check if debug API is running
 [group('mcp')]
 mcp-check-api:
     #!/usr/bin/env bash
-    echo "Checking Flareup debug API..."
+    echo "Checking FlareUp debug API..."
     curl -s http://127.0.0.1:7266/health | jq .
 
 # Query specific debug endpoint
@@ -455,7 +455,7 @@ clean:
     rm -rf build
     rm -rf .svelte-kit
     rm -rf sidecar/dist
-    rm -rf src-tauri/binaries/app-*
+    rm -rf src-tauri/binaries/flareup-host-*
     rm -rf src-tauri/SoulverWrapper/.build
     
     echo "✅ Clean complete"
@@ -481,7 +481,7 @@ bump-patch:
 # Show build configuration
 [group('util')]
 info:
-    @echo "Flare Build Info"
+    @echo "FlareUp Build Info"
     @echo "================"
     @echo "Version: {{version}}"
     @echo "Target:  {{arch}}"
@@ -492,7 +492,7 @@ info:
 @help:
     just --list --unsorted
 
-# Enable Flare to start on login
+# Enable FlareUp to start on login
 [group('util')]
 autostart:
     #!/usr/bin/env bash
@@ -500,32 +500,32 @@ autostart:
     
     LOCAL_BIN="${HOME}/.local/bin"
     AUTOSTART_DIR="${HOME}/.config/autostart"
-    DESKTOP_FILE="${AUTOSTART_DIR}/flare.desktop"
+    DESKTOP_FILE="${AUTOSTART_DIR}/flareup.desktop"
     
     mkdir -p "$AUTOSTART_DIR"
     
     echo "[Desktop Entry]" > "$DESKTOP_FILE"
     echo "Type=Application" >> "$DESKTOP_FILE"
-    echo "Name=Flare" >> "$DESKTOP_FILE"
-    echo "Comment=Spotlight-like launcher for Linux" >> "$DESKTOP_FILE"
-    echo "Exec=${LOCAL_BIN}/flare.AppImage" >> "$DESKTOP_FILE"
-    echo "Icon=flare" >> "$DESKTOP_FILE"
+    echo "Name=FlareUp" >> "$DESKTOP_FILE"
+    echo "Comment=Keyboard launcher and automation tools" >> "$DESKTOP_FILE"
+    echo "Exec=${LOCAL_BIN}/flareup.AppImage" >> "$DESKTOP_FILE"
+    echo "Icon=flareup" >> "$DESKTOP_FILE"
     echo "Terminal=false" >> "$DESKTOP_FILE"
     echo "Categories=Utility;" >> "$DESKTOP_FILE"
     echo "X-GNOME-Autostart-enabled=true" >> "$DESKTOP_FILE"
     echo "StartupNotify=false" >> "$DESKTOP_FILE"
     
     echo "✅ Autostart enabled"
-    echo "Flare will start automatically on login"
+    echo "FlareUp will start automatically on login"
     echo "Desktop file: $DESKTOP_FILE"
 
-# Disable Flare autostart
+# Disable FlareUp autostart
 [group('util')]
 remove-autostart:
     #!/usr/bin/env bash
     set -e
     
-    DESKTOP_FILE="${HOME}/.config/autostart/flare.desktop"
+    DESKTOP_FILE="${HOME}/.config/autostart/flareup.desktop"
     
     if [ -f "$DESKTOP_FILE" ]; then
         rm "$DESKTOP_FILE"

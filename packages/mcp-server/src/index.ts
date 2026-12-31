@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Flareup MCP Server
+ * FlareUp MCP Server
  *
- * Enables AI assistants like Claude to interact with Flareup via MCP protocol.
- * Wraps the Flareup HTTP debug API with MCP tools.
+ * Enables AI assistants like Claude to interact with FlareUp via MCP protocol.
+ * Wraps the FlareUp HTTP debug API with MCP tools.
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -15,12 +15,12 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { flareupClient } from './client.js';
 
-// Define all Flareup MCP tools
+// Define all FlareUp MCP tools
 const TOOLS: Tool[] = [
 	{
 		name: 'flareup_health',
 		description:
-			'Check if Flareup is running and get status information including version and uptime.',
+			'Check if FlareUp is running and get status information including version and uptime.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -30,7 +30,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_list_apps',
 		description:
-			'List all installed applications that Flareup can launch. Returns app name, exec command, icon, and description.',
+			'List all installed applications that FlareUp can launch. Returns app name, exec command, icon, and description.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -40,7 +40,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_list_plugins',
 		description:
-			'List all discovered plugins/extensions installed in Flareup. Returns plugin name, title, description, and enabled status.',
+			'List all discovered plugins/extensions installed in FlareUp. Returns plugin name, title, description, and enabled status.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -50,7 +50,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_list_snippets',
 		description:
-			'List all text snippets configured in Flareup. Snippets are text expansions triggered by keywords.',
+			'List all text snippets configured in FlareUp. Snippets are text expansions triggered by keywords.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -60,7 +60,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_list_quicklinks',
 		description:
-			'List all quicklinks configured in Flareup. Quicklinks are shortcuts to URLs or files.',
+			'List all quicklinks configured in FlareUp. Quicklinks are shortcuts to URLs or files.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -70,7 +70,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_get_frecency',
 		description:
-			'Get usage frequency data for Flareup items. Shows which items are used most often.',
+			'Get usage frequency data for FlareUp items. Shows which items are used most often.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -80,7 +80,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_get_aliases',
 		description:
-			'Get all command aliases configured in Flareup. Aliases map short names to command IDs.',
+			'Get all command aliases configured in FlareUp. Aliases map short names to command IDs.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -90,7 +90,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_get_settings',
 		description:
-			'Get current Flareup application settings including theme, window behavior, and performance options.',
+			'Get current FlareUp application settings including theme, window behavior, and performance options.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -100,7 +100,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_get_ai_settings',
 		description:
-			'Get Flareup AI configuration including provider, model associations, and tool settings.',
+			'Get FlareUp AI configuration including provider, model associations, and tool settings.',
 		inputSchema: {
 			type: 'object',
 			properties: {},
@@ -110,7 +110,7 @@ const TOOLS: Tool[] = [
 	{
 		name: 'flareup_get_logs',
 		description:
-			'Get recent application logs from Flareup. Useful for debugging and monitoring. Returns logs in reverse chronological order (newest first).',
+			'Get recent application logs from FlareUp. Useful for debugging and monitoring. Returns logs in reverse chronological order (newest first).',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -185,9 +185,9 @@ async function executeTool(name: string, _args: Record<string, unknown>): Promis
 		case 'flareup_health': {
 			const result = await flareupClient.health();
 			if (result.success && result.data) {
-				return `Flareup is running!\nVersion: ${result.data.version}\nUptime: ${result.data.uptime_seconds} seconds`;
+				return `FlareUp is running!\nVersion: ${result.data.version}\nUptime: ${result.data.uptime_seconds} seconds`;
 			}
-			return `Flareup is not running or not reachable: ${result.error}`;
+			return `FlareUp is not running or not reachable: ${result.error}`;
 		}
 
 		case 'flareup_list_apps': {
@@ -397,7 +397,7 @@ async function main() {
 	await server.connect(transport);
 
 	// Log to stderr so it doesn't interfere with MCP protocol on stdout
-	console.error('Flareup MCP server started');
+	console.error('FlareUp MCP server started');
 }
 
 main().catch((error) => {

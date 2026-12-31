@@ -7,7 +7,7 @@
 
 ## Summary
 
-Build a Linux-first automation engine that turns Flare into a local-first command layer for desktop workflows. This is the feature that should move Flare from "Raycast-style launcher for Linux" to "Linux command center that Raycast cannot be on macOS or Windows."
+Build a Linux-first automation engine that turns FlareUp into a local-first command layer for desktop workflows. This is the feature that should move FlareUp from "Raycast-style launcher for Linux" to "Linux command center that Raycast cannot be on macOS or Windows."
 
 The engine should let users create named workflows, bind them to triggers, compose them from safe typed actions, inspect every run, and gradually add Linux-native event sources such as downloads, clipboard changes, DBus signals, file changes, active window state, and local HTTP webhooks.
 
@@ -15,18 +15,18 @@ The first implementation should be practical and reliable, not a visual macro re
 
 ## Product Positioning
 
-Flare should become:
+FlareUp should become:
 
 > A local-first command center for Linux: launcher, automation engine, AI desktop assistant, and Raycast-compatible extension host.
 
-Raycast's extension store and AI features are strong, but Linux gives Flare a different advantage: direct access to shell tools, DBus, systemd, window managers, package managers, file watchers, clipboards, downloads, processes, containers, and self-hosted AI. The automation engine should turn those capabilities into reusable commands.
+Raycast's extension store and AI features are strong, but Linux gives FlareUp a different advantage: direct access to shell tools, DBus, systemd, window managers, package managers, file watchers, clipboards, downloads, processes, containers, and self-hosted AI. The automation engine should turn those capabilities into reusable commands.
 
 ## Goals
 
 - Let users build multi-step automations without writing a full script.
 - Make automations discoverable from the command palette.
 - Support Linux-native triggers that ordinary launchers do not expose.
-- Reuse Flare's existing command palette, hotkeys, HUD, clipboard, downloads, process, window, and settings systems.
+- Reuse FlareUp's existing command palette, hotkeys, HUD, clipboard, downloads, process, window, and settings systems.
 - Make every automation auditable with durable run logs.
 - Gate risky behavior, especially shell execution and future webhook triggers.
 - Keep the internal model extensible enough for AI-generated workflows later.
@@ -70,7 +70,7 @@ Raycast's extension store and AI features are strong, but Linux gives Flare a di
 
 ### Future AI User
 
-- I can ask Flare to draft an automation from a goal.
+- I can ask FlareUp to draft an automation from a goal.
 - I can ask why an automation failed.
 - I can let AI fill in action parameters while still reviewing the result before it runs.
 
@@ -152,7 +152,7 @@ type AutomationAction =
 	| { id: string; type: 'clipboardSet'; text: string }
 	| { id: string; type: 'clipboardAppend'; text: string }
 	| { id: string; type: 'hud'; title: string }
-	| { id: string; type: 'flareCommand'; commandId: string; args?: Record<string, unknown> }
+	| { id: string; type: 'flareupCommand'; commandId: string; args?: Record<string, unknown> }
 	| { id: string; type: 'window'; command: WindowAutomationCommand }
 	| { id: string; type: 'process'; command: ProcessAutomationCommand };
 ```
@@ -685,7 +685,7 @@ Use existing clipboard commands. Append should read current clipboard first and 
 
 Use `show_hud` with resolved title text.
 
-### `flareCommand`
+### `flareupCommand`
 
 Invoke an internal command by id. MVP should support a curated allowlist first:
 
@@ -895,7 +895,7 @@ Export format should be JSON with schema version.
 {
 	"schemaVersion": 1,
 	"exportedAt": "2026-05-16T00:00:00Z",
-	"source": "flare",
+	"source": "flareup",
 	"automations": []
 }
 ```
@@ -986,7 +986,7 @@ Implementation checklist:
 
 Acceptance:
 
-- Hotkey automation runs while Flare is in background.
+- Hotkey automation runs while FlareUp is in background.
 - Typed trigger runs only on exact match.
 - Conflicts block save with actionable error text.
 
@@ -1034,7 +1034,7 @@ Acceptance:
 Implementation checklist:
 
 - Add latest-download variable resolver using `downloads_get_latest` equivalent backend logic.
-- Add `openLatestDownload` and `copyLatestDownload` as explicit action variants or curated `flareCommand` mappings.
+- Add `openLatestDownload` and `copyLatestDownload` as explicit action variants or curated `flareupCommand` mappings.
 - Add window action variants backed by `snap_active_window`.
 - Add process action variants backed by process management commands.
 - Add confirmation UI before risky actions.
@@ -1099,7 +1099,7 @@ Remaining product questions for later milestones:
 - Prefer string ids using UUIDs for automations and runs.
 - Use `serde_json` for action and trigger payloads.
 - Keep all action structs versionable with explicit `type` fields.
-- Avoid arbitrary internal Tauri command execution from `flareCommand`.
+- Avoid arbitrary internal Tauri command execution from `flareupCommand`.
 - Keep run execution async so shell commands do not block the UI.
 - Emit frontend events for run status updates rather than polling only.
 - Add migrations with explicit column existence checks, following recent downloads/snippets patterns.
@@ -1111,7 +1111,7 @@ Remaining product questions for later milestones:
 - Users can compose at least five action types: shell, clipboard, HUD, delay, open.
 - Users can use variables in text fields and see validation errors for missing required variables.
 - Every run creates a durable, inspectable log.
-- Failed actions do not crash Flare.
+- Failed actions do not crash FlareUp.
 - Imported automations are disabled and untrusted by default.
 - `pnpm check`, relevant frontend tests, `cargo check`, and automation Rust tests pass.
 

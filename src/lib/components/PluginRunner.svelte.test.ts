@@ -61,7 +61,7 @@ it('preserves typing across the first extension render without running a default
 	});
 });
 
-it('recovers a lost caret while Flare stays active and respects deliberate focus changes', async () => {
+it('recovers a lost caret while FlareUp stays active and respects deliberate focus changes', async () => {
 	await root();
 	const view = open();
 	const input = screen.getByRole('textbox');

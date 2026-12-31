@@ -1,4 +1,4 @@
-# Flare handoff — 2026-12-26
+# FlareUp handoff — 2026-12-26
 
 [PR #7](https://github.com/prideofszeged/flareup/pull/7) is installed as `flare 1.5.0+g2407f69a`. The existing profile now indexes the Firefox Snap entry. [Draft PR #8](https://github.com/prideofszeged/flareup/pull/8) includes the [implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md), [CI changes](docs/BUILD_PERFORMANCE.md) and launcher work. Check the latest PR results and the binary revision independently.
 

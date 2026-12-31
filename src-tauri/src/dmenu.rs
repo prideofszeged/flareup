@@ -1,11 +1,11 @@
 use clap::{Parser, Subcommand};
 use std::io::{self, BufRead};
 
-/// Flare Launcher - A Raycast-compatible launcher for Linux
+/// FlareUp Launcher - A Raycast-compatible launcher for Linux
 #[derive(Parser)]
-#[command(name = "flare")]
-#[command(version = env!("FLARE_CLI_VERSION"))]
-#[command(about = "A focused launcher for your desktop", long_about = None)]
+#[command(name = "flareup")]
+#[command(version = env!("FLAREUP_CLI_VERSION"))]
+#[command(about = "FlareUp desktop launcher", long_about = None)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,

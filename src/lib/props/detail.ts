@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { ImageLikeSchema } from '@flare/protocol';
+import { ImageLikeSchema } from '@flareup/protocol';
 import { ColorLikeSchema } from './color';
 import { TextWithColorSchema } from './text';
 

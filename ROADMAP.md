@@ -1,4 +1,4 @@
-# Flare roadmap
+# FlareUp roadmap
 
 Updated 2026-12-26 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md) · [Build measurements](docs/BUILD_PERFORMANCE.md) · [Feature tracker](feature_list.json)
 
@@ -6,7 +6,7 @@ Updated 2026-12-26 · [Implementation plan](docs/LAUNCHER_AND_AUTOMATION_PLAN.md
 
 [PR #7](https://github.com/prideofszeged/flareup/pull/7) landed on `main` at `2407f69a`. It adds automation failure accounting, trigger rollback, local-time scheduling fixes, XDG, Snap and system Flatpak discovery, safer Jump Mode rendering, quick-toggle exit handling and CI. The merge passed 42 frontend and 124 Rust tests. An Ubuntu runner installed a Debian package and reported `flare 1.5.0+g2407f69a`. Interactive desktop results are still needed.
 
-Flare already has a command palette, calculator, clipboard history, snippets, AI chat, search, quicklinks, extensions, system controls, downloads, a tray with Show and Quit, and an automation editor with history. The next release should make the launcher reliable and let people inspect a useful automation before enabling it.
+FlareUp already has a command palette, calculator, clipboard history, snippets, AI chat, search, quicklinks, extensions, system controls, downloads, a tray with Show and Quit, and an automation editor with history. The next release should make the launcher reliable and let people inspect a useful automation before enabling it.
 
 ## P0 — Verify the upgrade and fix launch failures
 

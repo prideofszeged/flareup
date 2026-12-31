@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-const GITHUB_CLIENT_ID: &str = "Ov23liLBXQcwvZPYjDGh"; // Flareup GitHub OAuth App
+const GITHUB_CLIENT_ID: &str = "Ov23liLBXQcwvZPYjDGh"; // FlareUp GitHub OAuth App
 const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
 const ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
 #[allow(dead_code)]

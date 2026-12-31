@@ -1,5 +1,5 @@
 /**
- * HTTP client for communicating with Flareup's debug API
+ * HTTP client for communicating with FlareUp's debug API
  */
 
 const FLAREUP_API_URL = 'http://127.0.0.1:7266';
@@ -73,7 +73,7 @@ export interface LogConfig {
 	available_levels: string[];
 }
 
-export class FlareupClient {
+export class FlareUpClient {
 	private baseUrl: string;
 
 	constructor(baseUrl: string = FLAREUP_API_URL) {
@@ -230,4 +230,4 @@ export interface JumpModeData {
 }
 
 // Singleton instance
-export const flareupClient = new FlareupClient();
+export const flareupClient = new FlareUpClient();

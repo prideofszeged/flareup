@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn gio_passes_quoted_arguments_and_handles_field_codes() {
         use std::{os::unix::fs::PermissionsExt, thread, time::Duration};
-        let tmp = env::temp_dir().join(format!("flare test {}", uuid::Uuid::new_v4()));
+        let tmp = env::temp_dir().join(format!("flareup test {}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let exe = tmp.join("record args");
         let output = tmp.join("recorded");

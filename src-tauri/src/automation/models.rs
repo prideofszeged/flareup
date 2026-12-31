@@ -96,7 +96,8 @@ pub enum ActionType {
     Hud {
         title: String,
     },
-    FlareCommand {
+    #[serde(rename = "flareupCommand", alias = "flareCommand")]
+    FlareUpCommand {
         command_id: String,
         args: Option<std::collections::HashMap<String, serde_json::Value>>,
     },
@@ -295,6 +296,18 @@ pub fn parse_run_status(s: &str) -> Option<RunStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_commands_load_and_export_with_the_current_name() {
+        let legacy = serde_json::json!({"flareCommand": {
+            "commandId": "builtin:copy-latest-download", "args": {"keep": "value"}
+        }});
+        let action: ActionType = serde_json::from_value(legacy.clone()).unwrap();
+        let saved = serde_json::to_value(&action).unwrap();
+        assert_eq!(saved["flareupCommand"], legacy["flareCommand"]);
+        assert!(saved.get("flareCommand").is_none());
+        assert!(serde_json::from_value::<ActionType>(saved).is_ok());
+    }
 
     #[test]
     fn deserializes_frontend_action_payload_shape() {

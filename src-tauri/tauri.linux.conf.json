@@ -1,0 +1,19 @@
+{
+  "productName": "flareup",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/flareup.desktop",
+        "conflicts": ["flare"],
+        "replaces": ["flare"],
+        "provides": ["flare"],
+        "files": {
+          "/usr/bin/flare": "linux/flare"
+        }
+      },
+      "rpm": {
+        "desktopTemplate": "linux/flareup.desktop"
+      }
+    }
+  }
+}

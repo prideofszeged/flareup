@@ -1,4 +1,4 @@
-import type { ImageLike, PluginInfo } from '@flare/protocol';
+import type { ImageLike, PluginInfo } from '@flareup/protocol';
 import { appsStore } from './apps.svelte';
 import { uiStore } from '$lib/ui.svelte';
 import { sidecarService } from '$lib/sidecar.svelte';
@@ -413,6 +413,17 @@ class ViewManager {
 						const [authorOrOwner, extensionName, commandName] = parts;
 
 						const foundPlugin = allPlugins.find((p) => {
+							// Links saved before the rename used the old owner and settings slug.
+							if (
+								p.owner === 'flareup' &&
+								p.pluginPath.startsWith('builtin:') &&
+								(authorOrOwner === 'flare' || authorOrOwner === 'unknown')
+							) {
+								return (
+									p.pluginName === (extensionName === 'flare' ? 'flareup' : extensionName) &&
+									p.commandName === commandName
+								);
+							}
 							if (authorOrOwner === 'raycast') {
 								return (
 									p.owner === 'raycast' &&

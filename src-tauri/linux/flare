@@ -1,0 +1,3 @@
+#!/bin/sh
+# Existing login entries and scripts may still use /usr/bin/flare.
+exec /usr/bin/flareup "$@"
