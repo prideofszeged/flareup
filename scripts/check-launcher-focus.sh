@@ -3,14 +3,22 @@
 set -euo pipefail
 app=$(realpath -e "${1:-/usr/bin/flare}")
 profile=$(mktemp -d)
-trap 'rm -rf -- "$profile"' EXIT
+cleanup() {
+    # A D-Bus activated document portal can briefly retain its FUSE mount.
+    for i in {1..40}; do
+        mountpoint -q "$profile/run/doc" || break
+        sleep 0.05
+    done
+    rm -rf --one-file-system -- "$profile"
+}
+trap cleanup EXIT
 export HOME="$profile" XDG_RUNTIME_DIR="$profile/run" XDG_DATA_HOME="$profile/data"
 export XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$HOME/Downloads"
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
 export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
 export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
-timeout 60 dbus-run-session -- xvfb-run -a bash -seu -- "$app" <<'TEST'
+timeout 60 xvfb-run -a dbus-run-session -- bash -seu -- "$app" <<'TEST'
 app=$1
 if command -v openbox >/dev/null; then
     openbox --sm-disable &
@@ -21,7 +29,15 @@ else
     exit 1
 fi
 wm=$!
-trap 'kill "${launcher:-}" "${other:-}" "$wm" 2>/dev/null || true' EXIT
+finish() {
+    if (( $? != 0 )); then
+        xdotool getactivewindow getwindowname || true
+        xdotool getwindowfocus getwindowname || true
+        grep -E 'Launcher activation|Launcher focus changed|[Ff]ailed to (focus|present)|[Pp]anic' "$HOME/launcher.log" | tail -30 || true
+    fi
+    kill "${launcher:-}" "${other:-}" "$wm" 2>/dev/null || true
+}
+trap finish EXIT
 
 wait_for() {
     local label=$1
@@ -44,9 +60,20 @@ query() {
     active || return 1
     xdotool type --delay 8 "$1"
     xdotool key ctrl+a ctrl+c
-    local received
-    received=$(timeout 1 xclip -selection clipboard -o 2>/dev/null || true)
-    xdotool key BackSpace
+    # WebKit publishes the selection asynchronously. Poll only the read.
+    # Each warm open gets exactly one sequence of keystrokes.
+    local received i
+    for i in {1..20}; do
+        received=$(timeout 1 xclip -selection clipboard -o 2>/dev/null || true)
+        [[ $received == "$1" ]] && break
+        sleep 0.04
+    done
+    if [[ $received != "$1" ]]; then
+        printf 'Expected %q, copied %q on isolated display\n' "$1" "$received" >&2
+    elif (( i > 1 )); then
+        echo "Copy became available on read $i"
+    fi
+    xdotool key ctrl+a BackSpace
     [[ "$received" == "$1" ]]
 }
 check() {
@@ -59,7 +86,7 @@ wait_for 'window manager' wm_ready
 xmessage -title 'Focus fixture' 'Other application' &
 other=$!
 wait_for 'other window' switch_away
-"$app" >"$HOME/launcher.log" 2>&1 &
+RUST_LOG=flare_lib=debug "$app" >"$HOME/launcher.log" 2>&1 &
 launcher=$!
 wait_for 'first activation' active
 main_id=$(xdotool getactivewindow)
