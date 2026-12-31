@@ -4,9 +4,13 @@ set -euo pipefail
 app=$(realpath -e "${1:-/usr/bin/flareup}")
 profile=$(mktemp -d)
 cleanup() {
-    # A D-Bus activated document portal can briefly retain its FUSE mount.
+    # A portal can release its FUSE mount between the check and removal.
+    # Wait for late profile writes too. Never cross into a mounted filesystem.
     for i in {1..40}; do
-        mountpoint -q "$profile/run/doc" || break
+        if ! mountpoint -q "$profile/run/doc" &&
+            rm -rf --one-file-system -- "$profile" 2>/dev/null; then
+            return 0
+        fi
         sleep 0.05
     done
     rm -rf --one-file-system -- "$profile"
@@ -41,7 +45,11 @@ finish() {
         fi
         grep -E 'Launcher activation|Launcher focus changed|[Ff]ailed to (focus|present)|[Pp]anic' "$HOME/launcher.log" | tail -30 || true
     fi
-    kill "${launcher:-}" "${other:-}" "$wm" 2>/dev/null || true
+    if [[ -n ${launcher:-} ]]; then
+        kill "$launcher" 2>/dev/null || true
+        wait "$launcher" 2>/dev/null || true
+    fi
+    kill "${other:-}" "$wm" 2>/dev/null || true
 }
 trap finish EXIT
 
@@ -105,7 +113,11 @@ switch_away
 sleep 0.25
 shortcut
 check visible
-shortcut
+# Keep the grab active while the launcher handles the press. GTK can report
+# focus loss during this interval even when the WM has not switched windows.
+xdotool keydown ctrl+alt+space
+sleep 0.08
+xdotool keyup ctrl+alt+space
 wait_for 'shortcut dismissal' hidden
 shortcut
 check hidden

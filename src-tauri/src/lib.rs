@@ -209,6 +209,17 @@ fn setup_background_refresh(app: tauri::AppHandle) {
     });
 }
 
+// A global keyboard grab can temporarily clear GTK focus while the window
+// manager still considers this exact top-level window active.
+#[cfg(target_os = "linux")]
+fn x11_launcher_active(window: &tauri::WebviewWindow) -> Option<bool> {
+    use gtk::prelude::*;
+    let native = window.gtk_window().ok()?;
+    let x11 = native.window()?.downcast::<gdkx11::X11Window>().ok()?;
+    let active = window_management::get_active_window().ok()?;
+    Some(u64::from(active) == x11.xid() as u64)
+}
+
 // Present only in response to a launch request. A passive focus change
 // must never bring FlareUp back after the user switches to another app.
 fn request_main_window(app: &tauri::AppHandle, request: Request) {
@@ -220,8 +231,22 @@ fn request_main_window(app: &tauri::AppHandle, request: Request) {
         window.state::<FocusChanges>().advance();
         let visible = window.is_visible().unwrap_or(false);
         let focused = window.is_focused().unwrap_or(false);
-        tracing::debug!(?request, visible, focused, "Launcher activation");
-        if request.should_hide(visible, focused) {
+        #[cfg(target_os = "linux")]
+        let wm_active = if visible && request == Request::Toggle {
+            x11_launcher_active(&window)
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "linux"))]
+        let wm_active: Option<bool> = None;
+        tracing::debug!(
+            ?request,
+            visible,
+            focused,
+            ?wm_active,
+            "Launcher activation"
+        );
+        if request.should_hide(visible, focused, wm_active) {
             hide_launcher(&window);
             return;
         }

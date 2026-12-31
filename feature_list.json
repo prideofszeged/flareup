@@ -89,7 +89,7 @@
 			"description": "Use FlareUp for the UI and flareup for Linux packaging and commands. Preserve login entries, saved data and automation imports.",
 			"dependencies": ["feat-005"],
 			"status": "in-progress",
-			"evidence": "The generated Linux package layout and three profile upgrade tests passed locally. See progress.md for verification."
+			"evidence": "The Debian installer and package replacement passed on Ubuntu. Existing profiles and legacy actions passed native tests. A held shortcut now exercises X11 dismissal. See progress.md for verification."
 		},
 		{
 			"id": "feat-011",
