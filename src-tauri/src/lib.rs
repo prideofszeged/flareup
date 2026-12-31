@@ -25,6 +25,7 @@ mod frecency;
 mod hotkey_manager;
 mod integrations;
 mod jump_mode;
+mod launcher_focus;
 mod oauth;
 mod process_management;
 mod quick_toggles;
@@ -48,6 +49,7 @@ use automation::manager::AutomationManager;
 use browser_extension::WsState;
 use floating_notes::FloatingNotesManager;
 use frecency::FrecencyManager;
+use launcher_focus::{FocusChanges, Request};
 use quicklinks::QuicklinkManager;
 use script_commands::ScriptCommandManager;
 use selection::get_text;
@@ -205,15 +207,119 @@ fn setup_background_refresh(app: tauri::AppHandle) {
     });
 }
 
-// Activate the native window and its webview. The mounted view owns the
-// caret. A delayed click can hit a different control after navigation.
-fn focus_main_window(window: &tauri::WebviewWindow) {
-    if let Err(error) = window.set_focus() {
-        tracing::warn!(%error, "Failed to focus main window");
+// Present only in response to a launch request. A passive focus change
+// must never bring Flare back after the user switches to another app.
+fn request_main_window(app: &tauri::AppHandle, request: Request) {
+    let Some(window) = app.get_webview_window("main") else {
+        tracing::error!("Main window not found");
+        return;
+    };
+    if let Err(error) = app.run_on_main_thread(move || {
+        window.state::<FocusChanges>().advance();
+        let visible = window.is_visible().unwrap_or(false);
+        let focused = window.is_focused().unwrap_or(false);
+        tracing::debug!(?request, visible, focused, "Launcher activation");
+        if request.should_hide(visible, focused) {
+            hide_launcher(&window);
+            return;
+        }
+
+        present_launcher(&window);
+        if let Err(error) = tauri::Webview::set_focus(window.as_ref()) {
+            tracing::warn!(%error, "Failed to focus main webview");
+        }
+        if let Err(error) = window.emit("launcher-activated", ()) {
+            tracing::warn!(%error, "Failed to notify launcher of activation");
+        }
+    }) {
+        tracing::warn!(%error, "Failed to schedule launcher activation");
     }
-    if let Err(error) = tauri::Webview::set_focus(window.as_ref()) {
-        tracing::warn!(%error, "Failed to focus main webview");
+}
+
+// Keep a queued GTK hide from overtaking a later synchronous presentation.
+fn hide_launcher(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    if let Ok(native) = window.gtk_window() {
+        use gtk::prelude::WidgetExt;
+        native.hide();
+        return;
     }
+    if let Err(error) = window.hide() {
+        tracing::warn!(%error, "Failed to hide launcher");
+    }
+}
+
+fn present_launcher(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::*;
+
+        if let Ok(native) = window.gtk_window() {
+            // GTK's present_with_time only sends _NET_ACTIVE_WINDOW when
+            // the widget is already visible. A hidden launcher otherwise
+            // just gets mapped and the previous app can keep the keyboard.
+            let property_changes = gtk::gdk::EventMask::PROPERTY_CHANGE_MASK;
+            native.add_events(property_changes);
+            native.show();
+
+            // A global shortcut arrives outside GTK's input event, so the
+            // cached event time can be stale. Reading X server time needs
+            // PropertyNotify on the realized window.
+            if let Some(x11) = native
+                .window()
+                .filter(|window| window.events().contains(property_changes))
+                .and_then(|window| window.downcast::<gdkx11::X11Window>().ok())
+            {
+                let now = gdkx11::functions::x11_get_server_time(&x11);
+                tracing::debug!(now, "Launcher activation with X11 server time");
+                x11.set_user_time(now);
+                native.present_with_time(now);
+                return;
+            }
+            tracing::debug!("Launcher activation with GTK event time");
+            native.present();
+            return;
+        }
+    }
+    if let Err(error) = window.show().and_then(|_| window.set_focus()) {
+        tracing::warn!(%error, "Failed to present launcher");
+    }
+}
+
+fn main_focus_changed(app: &tauri::AppHandle, focused: bool) {
+    let change = app.state::<FocusChanges>().advance();
+    tracing::debug!(focused, change, "Launcher focus changed");
+    if focused {
+        return;
+    }
+    let Some(settings) = app.try_state::<settings::SettingsManager>() else {
+        return;
+    };
+    match settings.get_settings() {
+        Ok(settings) if settings.close_on_blur => {}
+        Ok(_) => return,
+        Err(error) => {
+            tracing::error!(%error, "Failed to read close-on-blur setting");
+            return;
+        }
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Serialize the final check and hide with new launch requests.
+        let handle = window.app_handle().clone();
+        if let Err(error) = handle.run_on_main_thread(move || {
+            if window.state::<FocusChanges>().is_current(change)
+                && matches!(window.is_focused(), Ok(false))
+            {
+                hide_launcher(&window);
+            }
+        }) {
+            tracing::warn!(%error, "Failed to schedule close on blur");
+        }
+    });
 }
 
 fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -226,9 +332,7 @@ fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
     // Register the shortcut handler
     tracing::info!("Registering global shortcut: Ctrl+Alt+Space");
 
-    // Try to unregister first in case it's still registered from a previous crashed session
-    let _ = app.global_shortcut().unregister(spotlight_shortcut);
-
+    // on_shortcut registers the binding and its handler together.
     app.global_shortcut()
         .on_shortcut(spotlight_shortcut, move |app, shortcut, event| {
             tracing::debug!(
@@ -238,34 +342,12 @@ fn setup_global_shortcut(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
             );
 
             if event.state() == ShortcutState::Pressed {
-                tracing::debug!("Processing hotkey PRESSED event");
-
-                if let Some(window) = app.get_webview_window("main") {
-                    match window.is_visible() {
-                        Ok(true) => {
-                            tracing::debug!("Window visible, hiding");
-                            let _ = window.hide();
-                        }
-                        Ok(false) => {
-                            tracing::debug!("Window hidden, showing");
-                            let _ = window.show();
-                            // Ensure window is on top (Linux WMs sometimes ignore config setting)
-                            let _ = window.set_always_on_top(true);
-                            focus_main_window(&window);
-                        }
-                        Err(e) => {
-                            tracing::error!(error = %e, "Failed to check window visibility");
-                        }
-                    }
-                } else {
-                    tracing::error!("Main window not found");
-                }
+                request_main_window(app, Request::Toggle);
             } else {
                 tracing::trace!("Ignoring hotkey RELEASED event");
             }
         })?;
 
-    app.global_shortcut().register(spotlight_shortcut)?;
     tracing::info!("Global shortcut registered successfully");
 
     Ok(())
@@ -622,26 +704,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_http::init())
         .manage(WsState::default())
+        .manage(FocusChanges::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.len() > 1 && args[1].starts_with("raycast://") {
+            if let Some(link) = args.get(1).filter(|arg| arg.starts_with("raycast://")) {
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.emit("deep-link", args[1].to_string());
-                    if let Err(e) = window.show() {
-                        tracing::error!(error = %e, "Failed to show main window for deep link");
-                    }
-                    focus_main_window(&window);
-                }
-                return;
-            }
-
-            if let Some(window) = app.get_webview_window("main") {
-                if let Ok(true) = window.is_visible() {
-                    let _ = window.hide();
-                } else {
-                    let _ = window.show();
-                    focus_main_window(&window);
+                    let _ = window.emit("deep-link", link.clone());
                 }
             }
+            request_main_window(app, Request::Open);
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -954,10 +1024,7 @@ pub fn run() {
                         app.exit(0);
                     }
                     "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            focus_main_window(&window);
-                        }
+                        request_main_window(app, Request::Open);
                     }
                     _ => {}
                 })
@@ -968,14 +1035,12 @@ pub fn run() {
                     } = event
                     {
                         let app = tray.app_handle();
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.show();
-                            focus_main_window(&window);
-                        }
+                        request_main_window(app, Request::Open);
                     }
                 })
                 .build(app.handle())?;
 
+            request_main_window(app.handle(), Request::Open);
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -998,39 +1063,7 @@ pub fn run() {
                             let _ = window.hide();
                         }
                     }
-                    tauri::WindowEvent::Focused(false) => {
-                        tracing::debug!("Window lost focus");
-                        if let Some(window) = app.get_webview_window("main") {
-                            // Check if close on blur is enabled in settings
-                            if let Some(settings_manager) =
-                                app.try_state::<settings::SettingsManager>()
-                            {
-                                match settings_manager.get_settings() {
-                                    Ok(settings) => {
-                                        if settings.close_on_blur {
-                                            // Debounce: wait a moment and check if still unfocused
-                                            // This prevents false triggers from UI interactions like
-                                            // clicking settings tabs or select dropdowns
-                                            let window_clone = window.clone();
-                                            tauri::async_runtime::spawn(async move {
-                                                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                                                // Re-check if window is still unfocused
-                                                if let Ok(focused) = window_clone.is_focused() {
-                                                    if !focused {
-                                                        tracing::debug!("Hiding window due to close on blur (after debounce)");
-                                                        let _ = window_clone.hide();
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    }
-                                    Err(e) => {
-                                        tracing::error!("Failed to get settings: {}", e);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    tauri::WindowEvent::Focused(focused) => main_focus_changed(app, focused),
                     _ => {}
                 }
             }
@@ -1114,6 +1147,7 @@ pub fn run_dmenu(session: DmenuSession) {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(FocusChanges::default())
         .invoke_handler(tauri::generate_handler![
             dmenu_get_items,
             dmenu_get_prompt,
@@ -1123,8 +1157,7 @@ pub fn run_dmenu(session: DmenuSession) {
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                focus_main_window(&window);
+                request_main_window(app.handle(), Request::Open);
 
                 // Delay the event emission to ensure WebView is ready
                 let window_clone = window.clone();

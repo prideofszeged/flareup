@@ -154,6 +154,45 @@ describe('CommandPalette.svelte', () => {
 			expect(input).toHaveFocus();
 		});
 
+		it('accepts typing after reopening with the pin button still selected', async () => {
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			const input = screen.getByPlaceholderText('Search for apps and commands...');
+			const pin = screen.getByTitle(/pin window/i);
+			pin.focus();
+			window.dispatchEvent(new Event('focus'));
+			await new Promise(requestAnimationFrame);
+			expect(pin).toHaveFocus();
+
+			window.dispatchEvent(new Event('flare:activate'));
+			await user.keyboard('fire');
+			expect(input).toHaveFocus();
+			expect(input).toHaveValue('fire');
+		});
+
+		it('recovers when the palette loses its caret without a window focus event', async () => {
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			const input = screen.getByPlaceholderText('Search for apps and commands...');
+			input.blur();
+			await waitFor(() => expect(input).toHaveFocus());
+		});
+
+		it('retries a hidden activation when the palette becomes visible', async () => {
+			render(CommandPalette, { plugins: [], onRunPlugin });
+			const input = screen.getByPlaceholderText('Search for apps and commands...');
+			const pin = screen.getByTitle(/pin window/i);
+			pin.focus();
+			const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+			try {
+				window.dispatchEvent(new Event('flare:activate'));
+				await new Promise(requestAnimationFrame);
+				expect(pin).toHaveFocus();
+			} finally {
+				hidden.mockRestore();
+			}
+			document.dispatchEvent(new Event('visibilitychange'));
+			await waitFor(() => expect(input).toHaveFocus());
+		});
+
 		it('should display a list of plugins', async () => {
 			render(CommandPalette, {
 				plugins: mockPlugins,
@@ -399,6 +438,9 @@ describe('CommandPalette.svelte', () => {
 			await user.keyboard('{Enter}');
 			await waitFor(() => expect(argumentInput).toHaveFocus());
 
+			window.dispatchEvent(new Event('flare:activate'));
+			await user.keyboard('abc');
+			expect(argumentInput).toHaveValue('abc');
 			const mainInput = screen.getByPlaceholderText(complexQuicklink.name);
 			expect(mainInput).toBeInTheDocument();
 		});

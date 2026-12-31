@@ -212,6 +212,7 @@
 					bind:value={searchText}
 					bind:ref={searchInputEl}
 					autofocus
+					recoverOnBlur
 					class="!pl-0"
 				/>
 

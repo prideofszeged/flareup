@@ -7,13 +7,14 @@
 		value = $bindable(),
 		ref = $bindable(null),
 		autofocus,
+		recoverOnBlur = false,
 		class: className,
 		...rest
-	}: InputProps = $props();
+	}: InputProps & { recoverOnBlur?: boolean } = $props();
 
 	$effect(() => {
 		if (autofocus && ref instanceof HTMLInputElement && focusManager.activeScope === 'main-input') {
-			return focusPrimary(ref).destroy;
+			return focusPrimary(ref, recoverOnBlur).destroy;
 		}
 	});
 </script>

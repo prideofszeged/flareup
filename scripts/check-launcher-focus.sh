@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Use a new display, bus and profile. Never send keys to the desktop session.
+set -euo pipefail
+app=$(realpath -e "${1:-/usr/bin/flare}")
+profile=$(mktemp -d)
+cleanup() {
+    # A D-Bus activated document portal can briefly retain its FUSE mount.
+    for i in {1..40}; do
+        mountpoint -q "$profile/run/doc" || break
+        sleep 0.05
+    done
+    rm -rf --one-file-system -- "$profile"
+}
+trap cleanup EXIT
+export HOME="$profile" XDG_RUNTIME_DIR="$profile/run" XDG_DATA_HOME="$profile/data"
+export XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$HOME/Downloads"
+unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
+export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1
+export LIBGL_ALWAYS_SOFTWARE=1 NO_AT_BRIDGE=1
+timeout 60 xvfb-run -a dbus-run-session -- bash -seu -- "$app" <<'TEST'
+app=$1
+if command -v openbox >/dev/null; then
+    openbox --sm-disable &
+elif command -v xfwm4 >/dev/null; then
+    xfwm4 --compositor=off &
+else
+    echo "Install openbox or xfwm4 to run the X11 activation check." >&2
+    exit 1
+fi
+wm=$!
+finish() {
+    if (( $? != 0 )); then
+        xdotool getactivewindow getwindowname || true
+        xdotool getwindowfocus getwindowname || true
+        if [[ -n ${main_id:-} ]]; then
+            xwininfo -id "$main_id" | grep 'Map State' || true
+            xprop -id "$main_id" _NET_WM_STATE _NET_WM_USER_TIME || true
+        fi
+        grep -E 'Launcher activation|Launcher focus changed|[Ff]ailed to (focus|present)|[Pp]anic' "$HOME/launcher.log" | tail -30 || true
+    fi
+    kill "${launcher:-}" "${other:-}" "$wm" 2>/dev/null || true
+}
+trap finish EXIT
+
+wait_for() {
+    local label=$1
+    shift
+    for i in {1..160}; do
+        if "$@" 2>/dev/null; then return; fi
+        sleep 0.05
+    done
+    echo "Timed out waiting for $label" >&2
+    exit 1
+}
+wm_ready() { xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; }
+active() { [[ $(xdotool getactivewindow getwindowpid) == "$launcher" ]]; }
+hidden() { xwininfo -id "$main_id" | grep -q 'Map State: IsUnMapped'; }
+switch_away() { xdotool search --name '^Focus fixture$' windowactivate --sync; }
+shortcut() { xdotool key ctrl+alt+space; }
+
+# Check the text selected by the webview. Window activation alone is insufficient.
+query() {
+    active || return 1
+    xdotool type --delay 8 "$1"
+    xdotool key ctrl+a ctrl+c
+    # WebKit publishes the selection asynchronously. Poll only the read.
+    # Each warm open gets exactly one sequence of keystrokes.
+    local received i
+    for i in {1..20}; do
+        received=$(timeout 1 xclip -selection clipboard -o 2>/dev/null || true)
+        [[ $received == "$1" ]] && break
+        sleep 0.04
+    done
+    if [[ $received != "$1" ]]; then
+        printf 'Expected %q, copied %q on isolated display\n' "$1" "$received" >&2
+    elif (( i > 1 )); then
+        echo "Copy became available on read $i"
+    fi
+    xdotool key ctrl+a BackSpace
+    [[ "$received" == "$1" ]]
+}
+check() {
+    wait_for "launcher focus ($1)" active
+    query "$1" || { echo "Search did not receive $1 on first try" >&2; exit 1; }
+    echo "PASS $1"
+}
+
+wait_for 'window manager' wm_ready
+xmessage -title 'Focus fixture' 'Other application' &
+other=$!
+wait_for 'other window' switch_away
+RUST_LOG=flare_lib=debug "$app" >"$HOME/launcher.log" 2>&1 &
+launcher=$!
+wait_for 'first activation' active
+main_id=$(xdotool getactivewindow)
+wait_for 'webview startup' query cold
+echo 'PASS startup'
+
+# Pinning is the fresh profile default. Flare is still visible after switching.
+switch_away
+sleep 0.25
+shortcut
+check visible
+shortcut
+wait_for 'shortcut dismissal' hidden
+shortcut
+check hidden
+switch_away
+"$app"
+check relaunch
+"$app"
+check alreadyactive
+
+# Enable close on blur, then reopen inside the previous 150 ms debounce.
+python3 - <<'PY'
+import os, sqlite3
+from pathlib import Path
+path = Path(os.environ["XDG_DATA_HOME"]) / "dev.byteatatime.flare/flareup.db"
+with sqlite3.connect(path) as db:
+    db.execute("INSERT OR REPLACE INTO app_settings VALUES ('app_settings', ?, 0)",
+               ('{"closeOnBlur":true}',))
+PY
+switch_away
+sleep 0.03
+shortcut
+check rapid
+sleep 0.25
+check afterdebounce
+switch_away
+wait_for 'close on blur' hidden
+shortcut
+check afterblur
+TEST

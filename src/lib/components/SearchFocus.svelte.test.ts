@@ -86,6 +86,31 @@ describe('Keyboard focus when switching views', () => {
 		expect(search).toHaveFocus();
 	});
 
+	it('leaves focus on a secondary editor when explicitly reopening a view', async () => {
+		render(HeaderInput, { autofocus: true, recoverOnBlur: true });
+		const editor = document.createElement('textarea');
+		document.body.append(editor);
+		try {
+			editor.focus();
+			window.dispatchEvent(new Event('flare:activate'));
+			await new Promise(requestAnimationFrame);
+			await tick();
+			expect(editor).toHaveFocus();
+		} finally {
+			editor.remove();
+		}
+	});
+
+	it('does not override a new selection made while the launcher is reopening', async () => {
+		render(QuickKill);
+		const quit = (await screen.findAllByRole('button', { name: 'Quit' }))[0];
+		window.dispatchEvent(new Event('flare:activate'));
+		quit.focus();
+		await new Promise(requestAnimationFrame);
+		await tick();
+		expect(quit).toHaveFocus();
+	});
+
 	it('only acts on an intentional Enter from search, using the highlighted app', async () => {
 		const user = userEvent.setup();
 		render(QuickKill);
@@ -123,6 +148,9 @@ describe('Keyboard focus when switching views', () => {
 		expect(search).toHaveFocus();
 		await user.keyboard('term{Control>}k{/Control}');
 		const port = screen.getByRole('spinbutton');
+		expect(port).toHaveFocus();
+		window.dispatchEvent(new Event('flare:activate'));
+		await new Promise(requestAnimationFrame);
 		expect(port).toHaveFocus();
 		port.blur();
 		window.dispatchEvent(new Event('focus'));
