@@ -41,7 +41,7 @@
 			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "Firefox Snap confirmed on b2075441. The launcher focus branch unifies startup, relaunch, tray, deep-link and shortcut activation. Input regression tests and standalone Rust checks pass. A real Cinnamon X11 package check is pending. See progress.md."
+			"evidence": "Firefox Snap confirmed on b2075441. PR #12 unifies startup, relaunch, tray, deep-link and shortcut activation. Input regression tests and standalone Rust checks pass. A real Cinnamon X11 package check is pending. See progress.md."
 		},
 		{
 			"id": "feat-006",

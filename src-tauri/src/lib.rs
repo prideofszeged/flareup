@@ -259,20 +259,21 @@ fn present_launcher(window: &tauri::WebviewWindow) {
             // GTK's input event. Its last event time can belong to a previous
             // launch, so Cinnamon may raise the window without focusing it.
             native.realize();
+            // GDK needs PropertyNotify to read server time. Check the mask
+            // on the GDK window before converting it to the X11 backend.
             if let Some(x11) = native
                 .window()
-                .and_then(|w| w.downcast::<gdkx11::X11Window>().ok())
+                .filter(|window| {
+                    window
+                        .events()
+                        .contains(gtk::gdk::EventMask::PROPERTY_CHANGE_MASK)
+                })
+                .and_then(|window| window.downcast::<gdkx11::X11Window>().ok())
             {
-                // GDK needs PropertyNotify on this window to read server time.
-                if x11
-                    .events()
-                    .contains(gtk::gdk::EventMask::PROPERTY_CHANGE_MASK)
-                {
-                    let now = gdkx11::functions::x11_get_server_time(&x11);
-                    x11.set_user_time(now);
-                    native.present_with_time(now);
-                    return;
-                }
+                let now = gdkx11::functions::x11_get_server_time(&x11);
+                x11.set_user_time(now);
+                native.present_with_time(now);
+                return;
             }
             native.present();
             return;
