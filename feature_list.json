@@ -41,7 +41,7 @@
 			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "PR #7 is installed and the upgraded cache includes Firefox Snap. PR #8 uses desktop IDs, GIO, a versioned cache and in-palette retry. Firefox Snap launch was confirmed on the merged build. PR #8 also focuses primary search fields without a simulated click. Desktop focus and regression checks on the preview remain open."
+			"evidence": "Firefox Snap confirmed on b2075441. The launcher focus branch unifies startup, relaunch, tray, deep-link and shortcut activation. Input regression tests and standalone Rust checks pass. A real Cinnamon X11 package check is pending. See progress.md."
 		},
 		{
 			"id": "feat-006",

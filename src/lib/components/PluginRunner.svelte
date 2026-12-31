@@ -23,8 +23,11 @@
 	let { onPopView, onToastAction }: Props = $props();
 
 	const rootNode = $derived(uiTree.get(rootNodeId!));
+	// Keep the same input from launch through the first sidecar batch.
+	const searchable = $derived(!rootNode || rootNode.type === 'List' || rootNode.type === 'Grid');
 	const selectedItemNode = $derived(uiTree.get(selectedNodeId!));
 	let searchText = $state('');
+	let firstView = true;
 	const icon = $derived(currentRunningPlugin?.icon);
 	const navigationTitle = $derived(
 		(rootNode?.props.navigationTitle as string | undefined) ?? currentRunningPlugin?.title
@@ -62,13 +65,16 @@
 	}
 
 	$effect(() => {
-		if (rootNode) {
-			handleDispatch(rootNode.id, 'onSearchTextChange', [searchText]);
-		}
+		if (!rootNode) return;
+		// Discard type-ahead if the extension opened a form or detail. Keep a
+		// real list query when navigating into a detail and back.
+		if (firstView && !searchable) searchText = '';
+		firstView = false;
+		if (searchable) handleDispatch(rootNode.id, 'onSearchTextChange', [searchText]);
 	});
 </script>
 
-{#if rootNode}
+{#if currentRunningPlugin || rootNode}
 	<MainLayout>
 		{#snippet header()}
 			<Header
@@ -76,19 +82,20 @@
 				isLoading={(rootNode?.props.isLoading as boolean) ?? false}
 				{onPopView}
 			>
-				{#if rootNode.type === 'List' || rootNode.type === 'Grid'}
+				{#if searchable}
 					<HeaderInput
-						placeholder={(rootNode.props.searchBarPlaceholder as string) ?? 'Search...'}
+						recoverOnBlur
+						placeholder={(rootNode?.props.searchBarPlaceholder as string) ?? 'Search...'}
 						bind:value={searchText}
 						autofocus
 						class="!pl-2.5"
 					/>
-				{:else if rootNode.type === 'Form'}
+				{:else if rootNode?.type === 'Form'}
 					<div class="grow"></div>
 				{/if}
 				{#snippet actions()}
 					{@const searchBarAccessoryId = rootNode?.namedChildren?.searchBarAccessory}
-					{#if searchBarAccessoryId && (rootNode.type === 'List' || rootNode.type === 'Grid' || rootNode.type === 'Form')}
+					{#if rootNode && searchBarAccessoryId && (rootNode.type === 'List' || rootNode.type === 'Grid' || rootNode.type === 'Form')}
 						{#key searchBarAccessoryId}
 							<NodeRenderer nodeId={searchBarAccessoryId} {uiTree} onDispatch={handleDispatch} />
 						{/key}
@@ -98,19 +105,27 @@
 		{/snippet}
 
 		{#snippet content()}
-			<Content
-				{rootNode}
-				{selectedItemNode}
-				{uiTree}
-				onDispatch={handleDispatch}
-				onSelect={handleSelect}
-				{searchText}
-			/>
+			{#if !rootNode}
+				<div class="text-muted-foreground grid grow place-items-center" role="status">
+					Opening {navigationTitle ?? 'extension'}…
+				</div>
+			{:else}
+				<Content
+					{rootNode}
+					{selectedItemNode}
+					{uiTree}
+					onDispatch={handleDispatch}
+					onSelect={handleSelect}
+					{searchText}
+				/>
+			{/if}
 		{/snippet}
 
 		{#snippet footer()}
 			<ActionBar
-				actions={allActions.map((node) => nodeToActionDefinition(node, handleDispatch))}
+				actions={rootNode
+					? allActions.map((node) => nodeToActionDefinition(node, handleDispatch))
+					: []}
 				{icon}
 				title={navigationTitle}
 				toast={toastToShow}

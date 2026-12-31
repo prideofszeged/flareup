@@ -15,10 +15,12 @@ on:
       - '*.config.*'
       - '.github/actions/native/**'
       - '.github/workflows/deb.yml'
+      - 'scripts/check-launcher-focus.sh'
   pull_request:
     paths:
       - '.github/actions/native/**'
       - '.github/workflows/deb.yml'
+      - 'scripts/check-launcher-focus.sh'
 
 permissions:
   contents: read
@@ -65,6 +67,10 @@ jobs:
           test "$(/usr/bin/flare --version)" = "$expected"
           sha256sum "$deb" | tee SHA256SUMS
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Check focus and typing on an isolated X11 display
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip x11-utils openbox dbus-x11
+          bash scripts/check-launcher-focus.sh
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:

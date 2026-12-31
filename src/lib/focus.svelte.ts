@@ -45,13 +45,16 @@ class FocusManager {
 export const focusManager = new FocusManager();
 
 /** Give the newly mounted view its typing target, then recover only lost focus. */
-export function focusPrimary(input: HTMLInputElement) {
+export function focusPrimary(input: HTMLInputElement, recoverOnBlur = false) {
 	let disposed = false;
+	let pendingActivation = false;
 
 	async function focus(opening = false) {
 		const previous = document.activeElement;
 		if (!opening || !input.isConnected) await tick();
 		if (disposed || !input.isConnected || input.disabled || document.hidden) return;
+		const reopening = pendingActivation;
+		pendingActivation = false;
 		if (focusManager.activeScope !== 'main-input' || input.closest('[inert]')) return;
 
 		const dialog = document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]');
@@ -59,9 +62,12 @@ export function focusPrimary(input: HTMLInputElement) {
 
 		const active = document.activeElement;
 		if (active === input) return;
-		// Do not override a click during navigation, a user's Tab choice or a
-		// secondary editor when the desktop gives the window focus again.
-		if (active && active !== document.body && (!opening || active !== previous)) return;
+		// An explicit reopen can leave a stale button selected. Ordinary focus
+		// changes must preserve Tab navigation, dialogs and secondary editors.
+		if (active && active !== document.body) {
+			if (active !== previous) return;
+			if (!opening && (!reopening || !active.matches('button, [role="button"]'))) return;
+		}
 		input.focus({ preventScroll: true });
 	}
 
@@ -69,12 +75,40 @@ export function focusPrimary(input: HTMLInputElement) {
 		void focus();
 	}
 
+	// A view change can leave focus on the document without a window
+	// activation event. Let the next control receive focus before checking.
+	let frame: number | undefined;
+	function cancelRecovery() {
+		if (frame !== undefined) cancelAnimationFrame(frame);
+		frame = undefined;
+	}
+	function afterLayout() {
+		cancelRecovery();
+		frame = requestAnimationFrame(recover);
+	}
+
+	function activate() {
+		pendingActivation = true;
+		recover();
+		afterLayout();
+	}
+
 	void focus(true);
+	window.addEventListener('flare:activate', activate);
+	if (recoverOnBlur) {
+		afterLayout();
+		input.addEventListener('blur', afterLayout);
+		window.addEventListener('blur', cancelRecovery);
+	}
 	window.addEventListener('focus', recover);
 	document.addEventListener('visibilitychange', recover);
 	return {
 		destroy() {
 			disposed = true;
+			cancelRecovery();
+			input.removeEventListener('blur', afterLayout);
+			window.removeEventListener('blur', cancelRecovery);
+			window.removeEventListener('flare:activate', activate);
 			window.removeEventListener('focus', recover);
 			document.removeEventListener('visibilitychange', recover);
 		}

@@ -614,6 +614,10 @@
 	let dmenuMode = $state(false);
 
 	onMount(() => {
+		// A visible, mounted launcher can be reopened without a DOM focus event.
+		const unlistenActivation = listen('launcher-activated', () => {
+			window.dispatchEvent(new Event('flare:activate'));
+		});
 		const unlistenApps = listen<App[]>('applications-refreshed', ({ payload }) => {
 			if (!appsStore.isLoading) appsStore.rawApps = payload;
 		});
@@ -638,6 +642,7 @@
 
 		return () => {
 			sidecarService.stop();
+			unlistenActivation.then((fn) => fn());
 			unlistenApps.then((fn) => fn());
 			unlistenDmenu.then((fn) => fn());
 		};
