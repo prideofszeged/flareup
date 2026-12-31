@@ -255,26 +255,28 @@ fn present_launcher(window: &tauri::WebviewWindow) {
         use gtk::prelude::*;
 
         if let Ok(native) = window.gtk_window() {
-            // The global shortcut and single-instance callback run outside
-            // GTK's input event. Its last event time can belong to a previous
-            // launch, so Cinnamon may raise the window without focusing it.
-            native.realize();
-            // GDK needs PropertyNotify to read server time. Check the mask
-            // on the GDK window before converting it to the X11 backend.
+            // GTK's present_with_time only sends _NET_ACTIVE_WINDOW when
+            // the widget is already visible. A hidden launcher otherwise
+            // just gets mapped and the previous app can keep the keyboard.
+            let property_changes = gtk::gdk::EventMask::PROPERTY_CHANGE_MASK;
+            native.add_events(property_changes);
+            native.show();
+
+            // A global shortcut arrives outside GTK's input event, so the
+            // cached event time can be stale. Reading X server time needs
+            // PropertyNotify on the realized window.
             if let Some(x11) = native
                 .window()
-                .filter(|window| {
-                    window
-                        .events()
-                        .contains(gtk::gdk::EventMask::PROPERTY_CHANGE_MASK)
-                })
+                .filter(|window| window.events().contains(property_changes))
                 .and_then(|window| window.downcast::<gdkx11::X11Window>().ok())
             {
                 let now = gdkx11::functions::x11_get_server_time(&x11);
+                tracing::debug!(now, "Launcher activation with X11 server time");
                 x11.set_user_time(now);
                 native.present_with_time(now);
                 return;
             }
+            tracing::debug!("Launcher activation with GTK event time");
             native.present();
             return;
         }

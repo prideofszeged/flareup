@@ -33,6 +33,10 @@ finish() {
     if (( $? != 0 )); then
         xdotool getactivewindow getwindowname || true
         xdotool getwindowfocus getwindowname || true
+        if [[ -n ${main_id:-} ]]; then
+            xwininfo -id "$main_id" | grep 'Map State' || true
+            xprop -id "$main_id" _NET_WM_STATE _NET_WM_USER_TIME || true
+        fi
         grep -E 'Launcher activation|Launcher focus changed|[Ff]ailed to (focus|present)|[Pp]anic' "$HOME/launcher.log" | tail -30 || true
     fi
     kill "${launcher:-}" "${other:-}" "$wm" 2>/dev/null || true
