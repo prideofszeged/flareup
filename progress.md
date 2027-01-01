@@ -105,3 +105,9 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Added command-hash-specific bridges for the reviewed SSH Manager and Color Picker releases. Updates need review before those bridges run. DevUtils was left alone.
 - The 11 compatibility checks passed with six pinned archives. SSH Manager saved and reopened a dummy host, reported a missing terminal and passed the expected argument vector to a recording terminal. No SSH connection was made. Pick Color converted simulated desktop portal RGB to #FF8000 and skipped copying on cancel and failure.
 - The packaged Node host also passed the SSH fixture and the no-desktop color failure check. The isolated X11 probe could not run because this sandbox blocks Xvfb sockets. Actual Ghostty launch, screen sampling and a live Wayland portal still need desktop verification.
+
+## Spotify Player on Linux — 2027-01-01
+
+- Reproduced the Store package's nested React import failure for Next, Now Playing and Search. Added Linux replacements for 20 of 35 commands, matched by command hash. They target only Spotify Desktop through MPRIS. Other commands retain their original code with guidance on the known import failure.
+- The 12 compatibility checks passed using seven pinned Store archives. The Spotify test simulated the session bus and verified typed calls, clipboard output, track metadata, action dispatch and missing-service handling. The packaged Node host recognized 20 adapters and passed the offline view, unavailable bus and unsupported command checks.
+- Live Spotify Desktop playback, device-specific controls and account features remain unverified. No user session was contacted. The remaining 15 commands have no Linux replacement.

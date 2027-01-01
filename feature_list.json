@@ -81,7 +81,7 @@
 			"description": "Identify missing requirements and suggest Linux substitutes per extension command.",
 			"dependencies": ["feat-005"],
 			"status": "in-progress",
-			"evidence": "The sidecar inspects individual commands and adapts supported Linux calls. Store tests cover Translate, Coffee, QR Code Generator, Color Picker, SSH Connection Manager and DevUtils. Pinned SSH and color commands use native Linux bridges. Tests capture terminal arguments and simulate desktop portal responses. Live desktop verification remains open. Live Cinnamon sleep inhibition remains unverified."
+			"evidence": "The sidecar inspects individual commands and adapts supported Linux calls. Store tests cover Translate, Coffee, QR Code Generator, Color Picker, SSH Connection Manager, DevUtils and Spotify Player. The Spotify bridge covers 20 commands with a simulated MPRIS service. Pinned SSH and color commands use native Linux bridges. Tests capture terminal arguments and simulate desktop portal responses. Live desktop verification remains open. Live Cinnamon sleep inhibition remains unverified."
 		},
 		{
 			"id": "feat-012",

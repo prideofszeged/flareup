@@ -1,3 +1,4 @@
+import { spotify } from './spotify';
 import React from 'react';
 import { updateContainer } from './reconciler';
 import { reportFailure, writeLog, writeOutput } from './io';
@@ -96,15 +97,29 @@ export const runPlugin = (
 		}
 	};
 
-	scriptFunction(
-		createPluginRequire(path.resolve(pluginPath)),
-		pluginModule,
-		pluginModule.exports,
-		React,
-		mockConsole,
-		...(adapted === scriptText ? [] : [flareupNative])
-	);
-
+	try {
+		scriptFunction(
+			createPluginRequire(path.resolve(pluginPath)),
+			pluginModule,
+			pluginModule.exports,
+			React,
+			mockConsole,
+			...(adapted === scriptText ? [] : [{ ...flareupNative, spotify }])
+		);
+	} catch (error) {
+		if (
+			pluginName === 'spotify-player' &&
+			process.platform === 'linux' &&
+			error instanceof Error &&
+			error.message.includes("Cannot find module 'react'")
+		) {
+			writeLog(error.message);
+			throw Error(
+				'This Spotify command requires the Raycast runtime. Try Now Playing or the desktop playback commands.'
+			);
+		}
+		throw error;
+	}
 	const PluginRoot = pluginModule.exports.default;
 
 	if (!PluginRoot) {

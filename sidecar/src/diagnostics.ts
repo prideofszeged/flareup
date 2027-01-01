@@ -52,6 +52,12 @@ export function inspectExtension(directory: string) {
 			if (!/^[\w.-]+$/.test(name)) throw Error('Invalid command name');
 			const code = readFileSync(entry, 'utf8');
 			const bridge = storeBridge(manifest.name, name, code);
+			if (bridge === 'spotify') {
+				adapters.add('Spotify desktop → MPRIS (python3-gi)');
+				return { name, mode, dependencies: [], adapters: [...adapters], warnings: [] };
+			}
+			if (manifest.name === 'spotify-player')
+				warnings.add('No reviewed Linux playback adapter for this Spotify command');
 			if (bridge === 'ssh') adapters.add('Open Connection → Linux terminal and OpenSSH');
 			if (bridge === 'picker') adapters.add('Pick Color → X11 or desktop portal (python3-gi)');
 			for (const match of code.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {

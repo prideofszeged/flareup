@@ -188,7 +188,8 @@ if (fixtures) {
 		'qrcode-generator',
 		'color-picker',
 		'ssh-manager',
-		'devutils'
+		'devutils',
+		'spotify-player'
 	])
 		cpSync(join(fixtures, slug), join(plugins, slug), { recursive: true });
 }
@@ -427,5 +428,92 @@ test(
 			);
 			s.close();
 		}
+	}
+);
+
+test(
+	'Store Spotify Player controls only Spotify and renders Now Playing',
+	{ skip: !fixtures },
+	async (t) => {
+		const slug = 'spotify-player';
+		const mock = join(dir, 'spotify.cjs');
+		const marker = 'def call(interface, method, args=None):';
+		writeFileSync(
+			mock,
+			readFileSync(host, 'utf8').replace(
+				marker,
+				() => readFileSync(join(__dirname, 'spotify.py'), 'utf8') + '\n' + marker
+			)
+		);
+		const controls = {
+			togglePlayPause: ['PlayPause'],
+			next: ['Next'],
+			previous: ['Previous'],
+			volume0: ['Set', 'Volume', 0],
+			volume25: ['Set', 'Volume', 0.25],
+			volume50: ['Set', 'Volume', 0.5],
+			volume75: ['Set', 'Volume', 0.75],
+			volume100: ['Set', 'Volume', 1],
+			volumeUp: ['Set', 'Volume', 1],
+			volumeDown: ['Set', 'Volume', 0.85],
+			toggleShuffle: ['Set', 'Shuffle', true],
+			cycleRepeat: ['Set', 'LoopStatus', 'Track'],
+			skip15: ['Seek', 15000000],
+			back15: ['Seek', -15000000],
+			replay: ['Seek', -7300000]
+		};
+		const metadata = {
+			'current-track': null,
+			copyArtistAndTitle: 'Fixture · One, Two',
+			copyUrl: 'https://open.spotify.com/track/Test42',
+			copyEmbed: /src="https:\/\/open.spotify.com\/embed\/track\/Test42"/
+		};
+		const commands = inspectExtension(join(plugins, slug));
+		assert.deepEqual(
+			commands
+				.filter((c) => c.adapters.some((a) => a.includes('MPRIS')))
+				.map((c) => c.name)
+				.sort(),
+			[...Object.keys(controls), ...Object.keys(metadata), 'nowPlaying'].sort()
+		);
+		assert.equal(storeBridge(slug, 'next', 'updated bundle'), undefined);
+		const s = session(t, mock, {});
+		for (const name of [...Object.keys(controls), ...Object.keys(metadata)]) {
+			s.messages.length = 0;
+			s.launch(slug, name, 'no-view');
+			await s.wait((m) => m.payload === 'No-view command finished.');
+			const copies = s.messages
+				.filter((m) => m.payload?.command === 'clipboard_copy')
+				.map((m) => m.payload.params.content.text);
+			if (name === 'copyEmbed') assert.match(copies[0], metadata[name]);
+			else assert.deepEqual(copies, metadata[name] ? [metadata[name]] : []);
+			if (name === 'current-track')
+				assert.ok(
+					s.messages.some((m) => m.type === 'SHOW_HUD' && m.payload.title === 'Fixture · One, Two')
+				);
+		}
+		s.messages.length = 0;
+		s.launch(slug, 'nowPlaying');
+		await s.wait(
+			(m) => m.payload?.props?.title === 'Fixture' && m.payload.props.subtitle === 'One, Two'
+		);
+		const action = await s.wait((m) => m.payload?.props?.title === 'Next');
+		s.fire(action.id, 'onAction');
+		await s.wait((m) => m.type === 'SHOW_HUD' && m.payload.title === 'Next track');
+		assert.deepEqual(
+			readFileSync(join(dir, 'spotify.calls'), 'utf8')
+				.trim()
+				.split('\n')
+				.map((l) => JSON.parse(l)),
+			[...Object.values(controls), ['Next']]
+		);
+		s.close();
+		const offline = session(t, host, {});
+		offline.launch(slug, 'search');
+		await offline.wait((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('Try Now Playing'));
+		offline.launch(slug, 'next', 'no-view');
+		await offline.wait(
+			(m) => m.type === 'SHOW_HUD' && m.payload.title.includes('Open Spotify Desktop')
+		);
 	}
 );

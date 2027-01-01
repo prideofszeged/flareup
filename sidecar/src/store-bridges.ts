@@ -1,3 +1,4 @@
+import { spotifyCommands } from './spotify-commands';
 import { createHash } from 'node:crypto';
 import { spawn, execFile } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -9,6 +10,7 @@ import { picker } from './picker';
 export function storeBridge(extension: string, command: string, source: string) {
 	if (process.platform !== 'linux') return;
 	const digest = () => createHash('sha256').update(source).digest('hex');
+	if (extension === 'spotify-player' && spotifyCommands[command] === digest()) return 'spotify';
 	if (
 		extension === 'ssh-manager' &&
 		command === 'show' &&
@@ -24,6 +26,8 @@ export function storeBridge(extension: string, command: string, source: string) 
 }
 export function adaptStoreCommand(extension: string, command: string, source: string) {
 	switch (storeBridge(extension, command, source)) {
+		case 'spotify':
+			return 'module.exports.default = flareupNative.spotify(' + JSON.stringify(command) + ')';
 		case 'ssh':
 			return source.replace('await Tt(e)', 'await flareupNative.ssh(e,Ae)');
 		case 'picker':
