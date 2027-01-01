@@ -33,7 +33,7 @@ function createUiStore() {
 		const actionsNodeId =
 			rootNode?.type === 'Detail' || rootNode?.type === 'Form'
 				? rootNode.namedChildren?.['actions']
-				: selectedItemNode?.namedChildren?.['actions'];
+				: (selectedItemNode?.namedChildren?.['actions'] ?? rootNode?.namedChildren?.['actions']);
 		if (!actionsNodeId)
 			return { primary: undefined, secondary: undefined, panel: undefined, allActions: [] };
 		const panelNode = uiTree.get(actionsNodeId);

@@ -1,5 +1,6 @@
 import { createInterface } from 'readline';
-import { writeLog, writeOutput } from './io';
+import { reportFailure, writeLog, writeOutput } from './io';
+import { decodeFormValues } from './api/components/form';
 import { runPlugin } from './plugin';
 import { instances, navigationStack, toasts, browserExtensionState } from './state';
 import { batchedUpdates, updateContainer } from './reconciler';
@@ -124,7 +125,9 @@ rl.on('line', (line) => {
 					const handler = props?.[handlerName];
 
 					if (typeof handler === 'function') {
-						handler(...args);
+						if (instance.type === 'Action.SubmitForm' && handlerName === 'onSubmit' && args[0])
+							args[0] = decodeFormValues(args[0] as Record<string, unknown>);
+						Promise.resolve(handler(...args)).catch(reportFailure);
 					} else {
 						writeLog(
 							`Handler ${handlerName} not found or not a function on instance ${instanceId}`
@@ -166,9 +169,10 @@ rl.on('line', (line) => {
 					? { message: err.message, stack: err.stack }
 					: { message: String(err) };
 			writeLog(`ERROR: ${error.message} \n ${error.stack ?? ''}`);
-			writeOutput({ type: 'error', payload: error.message });
+			reportFailure(error.message);
 
-			throw err;
+			// Keep the protocol available after a broken extension fails to load.
+			return;
 		}
 	});
 });

@@ -16,8 +16,8 @@ import {
 	commitBuffer
 } from './state';
 import { writeLog, writeOutput } from './io';
-import { serializeProps, optimizeCommitBuffer, getComponentDisplayName } from './utils';
-import React, { type ReactNode } from 'react';
+import { serializeProps, optimizeCommitBuffer } from './utils';
+import React from 'react';
 
 const handleAccessory = (parent: ParentInstance, child: AnyInstance) => {
 	if (child.type === '_AccessorySlot') {
@@ -25,7 +25,7 @@ const handleAccessory = (parent: ParentInstance, child: AnyInstance) => {
 			const accessoryName = child.props.name as string;
 			const accessoryInstance = child.children[0];
 
-			if (accessoryInstance && 'id' in parent) {
+			if (accessoryInstance && 'props' in parent) {
 				if (!parent.namedChildren) {
 					parent.namedChildren = {};
 				}
@@ -89,101 +89,23 @@ const insertChildBefore = (
 };
 
 const removeChildFromParent = (parent: ParentInstance, child: AnyInstance) => {
+	if (child.type === '_AccessorySlot' && 'props' in child && 'props' in parent) {
+		const name = String(child.props.name);
+		if (parent.namedChildren?.[name] === child.children[0]?.id && parent.namedChildren) {
+			delete parent.namedChildren[name];
+			addToCommitBuffer({
+				type: 'UPDATE_PROPS',
+				payload: { id: parent.id, props: parent.props, namedChildren: { ...parent.namedChildren } }
+			});
+		}
+		return;
+	}
 	parent.children = parent.children.filter(({ id }) => id !== child.id);
 	addToCommitBuffer({
 		type: 'REMOVE_CHILD',
 		payload: { parentId: parent.id, childId: child.id }
 	});
 };
-
-function processProps(props: Record<string, unknown>) {
-	const propsToSerialize: Record<string, unknown> = {};
-	const namedChildren: { [key: string]: number } = {};
-
-	for (const [key, value] of Object.entries(props)) {
-		if (key === 'children') continue;
-
-		if (React.isValidElement(value)) {
-			// This logic is now only relevant for createInstance
-			const result = createInstanceFromElement(value);
-			if (Array.isArray(result)) {
-				if (result.length > 0) {
-					throw new Error(`The prop '${key}' cannot be a React.Fragment or an array of elements.`);
-				}
-			} else {
-				namedChildren[key] = result.id;
-			}
-		} else {
-			propsToSerialize[key] = value;
-		}
-	}
-	return { propsToSerialize, namedChildren };
-}
-
-function createInstanceFromElement(
-	element: React.ReactElement
-): FlareUpInstance | FlareUpInstance[] {
-	if (element.type === undefined || element.type === React.Fragment) {
-		const props = element.props as { children?: ReactNode };
-		const childElements = React.Children.toArray(props.children);
-		return childElements
-			.filter(React.isValidElement)
-			.flatMap((child) => createInstanceFromElement(child as React.ReactElement));
-	}
-
-	if (typeof element.type === 'function') {
-		const FunctionComponent = element.type as React.FunctionComponent;
-		const rendered = FunctionComponent(element.props);
-
-		if (rendered === null || rendered === undefined) return [];
-		if (Array.isArray(rendered)) {
-			return rendered.flatMap((child) =>
-				React.isValidElement(child) ? createInstanceFromElement(child) : []
-			);
-		}
-		if (React.isValidElement(rendered)) {
-			return createInstanceFromElement(rendered);
-		}
-		return [];
-	}
-
-	const componentType = getComponentDisplayName(element.type as ComponentType);
-	const id = getNextInstanceId();
-
-	const props = (element.props ?? {}) as Record<string, unknown>;
-	const children = ('children' in props ? props.children : []) as ReactNode;
-	const childElements = React.Children.toArray(children);
-	const childInstances = childElements
-		.filter(React.isValidElement)
-		.flatMap((child) => createInstanceFromElement(child as React.ReactElement));
-
-	const { propsToSerialize, namedChildren } = processProps(props);
-
-	const instance: FlareUpInstance = {
-		id,
-		type: componentType,
-		children: childInstances,
-		props: serializeProps(propsToSerialize),
-		_unserializedProps: props,
-		_internalFiber: (element as unknown as { _owner?: Fiber })._owner,
-		namedChildren
-	};
-
-	instances.set(id, instance);
-
-	addToCommitBuffer({
-		type: 'CREATE_INSTANCE',
-		payload: {
-			id,
-			type: componentType,
-			props: instance.props,
-			children: childInstances.map((c) => c.id),
-			namedChildren: instance.namedChildren
-		}
-	});
-
-	return instance;
-}
 
 export const hostConfig: HostConfig<
 	ComponentType,
@@ -332,9 +254,7 @@ export const hostConfig: HostConfig<
 	},
 
 	finalizeInitialChildren: (instance, type, props) => {
-		const { propsToSerialize, namedChildren } = processProps(props);
-		instance.props = serializeProps(propsToSerialize);
-		instance.namedChildren = { ...instance.namedChildren, ...namedChildren };
+		instance.props = serializeProps(props);
 
 		addToCommitBuffer({
 			type: 'UPDATE_PROPS',

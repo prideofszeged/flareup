@@ -4,7 +4,7 @@
 	"description": "",
 	"main": "index.ts",
 	"scripts": {
-		"test": "echo \"Error: no test specified\" && exit 1",
+		"test": "node --test tests/compatibility.test.cjs",
 		"build": "esbuild src/index.ts --bundle --outfile=dist/index.js --platform=node && pkg dist/index.js --output app --public --sea && pnpm rename",
 		"rename": "target=$(rustc -vV | awk '/^host:/ {print $2}') && test -n \"$target\" && mkdir -p ../src-tauri/binaries && case \"$target\" in *windows*) ext=.exe ;; *) ext= ;; esac && mv \"app$ext\" \"../src-tauri/binaries/flareup-host-$target$ext\"",
 		"check": "tsc --noEmit"

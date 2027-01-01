@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { inspectExtension } from './diagnostics';
 import * as path from 'path';
 
 export interface SidecarConfig {
@@ -43,4 +45,9 @@ export function createConfig(): SidecarConfig {
 	};
 }
 
+const inspect = getArg('inspect-extension');
+if (inspect) {
+	writeFileSync(1, JSON.stringify(inspectExtension(inspect), null, 2) + '\n');
+	process.exit(0);
+}
 export const config = createConfig();

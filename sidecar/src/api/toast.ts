@@ -3,17 +3,17 @@ import { writeOutput } from '../io';
 import { getNextInstanceId, toasts } from '../state';
 import { Toast as ToastEnum } from './types';
 
-class ToastImpl implements api.Toast {
+class ToastImpl implements Pick<api.Toast, keyof api.Toast> {
 	#id: number;
 	#style: api.Toast.Style;
 	#title: string;
 	#message?: string;
-	primaryAction?: api.Toast.ActionOptions;
-	secondaryAction?: api.Toast.ActionOptions;
+	primaryAction: api.Toast.ActionOptions | undefined;
+	secondaryAction: api.Toast.ActionOptions | undefined;
 
 	constructor(options: api.Toast.Options) {
 		this.#id = getNextInstanceId();
-		this.#style = options.style ?? ToastEnum.Style.Success;
+		this.#style = options.style ?? (ToastEnum.Style.Success as api.Toast.Style);
 		this.#title = options.title;
 		this.#message = options.message;
 		this.primaryAction = options.primaryAction;
@@ -70,7 +70,9 @@ class ToastImpl implements api.Toast {
 	}
 
 	_sendShowCommand() {
-		toasts.set(this.id, this);
+		// The Raycast declaration includes private members. Check its public surface
+		// above and bridge the nominal type only at the third-party callback boundary.
+		toasts.set(this.id, this as unknown as api.Toast);
 		writeOutput({
 			type: 'SHOW_TOAST',
 			payload: {
@@ -97,18 +99,18 @@ class ToastImpl implements api.Toast {
 	}
 }
 
-export async function showToast(options: api.Toast.Options): Promise<api.Toast>;
+export async function showToast(options: api.Toast.Options): Promise<ToastImpl>;
 export async function showToast(
 	style: api.Toast.Style,
 	title: string,
 	message?: string
-): Promise<api.Toast>;
+): Promise<ToastImpl>;
 
 export async function showToast(
 	optionsOrStyle: api.Toast.Options | api.Toast.Style,
 	title?: string,
 	message?: string
-): Promise<api.Toast> {
+): Promise<ToastImpl> {
 	let options: api.Toast.Options;
 
 	if (typeof optionsOrStyle === 'object' && optionsOrStyle !== null) {

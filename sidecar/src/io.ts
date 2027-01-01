@@ -43,3 +43,9 @@ export const writeOutput = (data: object): void => {
 export const writeLog = (message: unknown): void => {
 	writeOutput({ type: 'log', payload: message });
 };
+
+export function reportFailure(reason: unknown) {
+	const message = reason instanceof Error ? reason.message : String(reason);
+	writeLog('Extension failed: ' + message);
+	writeOutput({ type: 'SHOW_HUD', payload: { title: message.slice(0, 180) } });
+}

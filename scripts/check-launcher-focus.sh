@@ -19,6 +19,25 @@ trap cleanup EXIT
 export HOME="$profile" XDG_RUNTIME_DIR="$profile/run" XDG_DATA_HOME="$profile/data"
 export XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache"
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$HOME/Downloads"
+# Check the installed SEA host before exercising the desktop. Standalone
+# launcher previews supplied as an argument may not have a matching host.
+if [[ $# == 0 ]]; then
+    fixture="$profile/extension"
+    mkdir -p "$fixture/node_modules/example"
+    echo '{"commands":[{"name":"check","mode":"view"}]}' > "$fixture/package.json"
+    echo '{"exports":{"./lite":"./lite.js"}}' > "$fixture/node_modules/example/package.json"
+    echo 'module.exports = true' > "$fixture/node_modules/example/lite.js"
+    echo 'require("example/lite")' > "$fixture/check.js"
+    timeout 10 /usr/bin/flareup-host --inspect-extension "$fixture" > "$profile/report.json"
+    python3 - "$profile/report.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as report:
+    command, = json.load(report)
+if command["dependencies"] != ["example/lite"] or command["warnings"]:
+    raise SystemExit(f"Failed bundled dependency check: {command}")
+print("PASS packaged extension resolver")
+PY
+fi
 # The existing user profile must be shared across the package rename.
 mkdir -p "$XDG_DATA_HOME/dev.byteatatime.flare"
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER
