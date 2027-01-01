@@ -22,6 +22,35 @@ function bundle(name) {
 	return outfile;
 }
 const host = bundle('index');
+const { sshArgs, storeBridge } = require(bundle('store-bridges'));
+test('SSH keeps identity paths atomic and rejects unsafe targets and ports', () => {
+	assert.deepEqual(sshArgs({ address: '::1', sshKey: '/tmp/my key', port: '2222' }), [
+		'-p',
+		'2222',
+		'-i',
+		'/tmp/my key',
+		'--',
+		'::1'
+	]);
+	assert.deepEqual(sshArgs({ name: 'work', config: { file: '/tmp/config file' } }), [
+		'-F',
+		'/tmp/config file',
+		'--',
+		'work'
+	]);
+	assert.deepEqual(sshArgs({ name: 'work', address: 'other' }, true), ['--', 'work']);
+	for (const change of [
+		{ address: '-oProxyCommand=x' },
+		{ address: 'a;ls' },
+		{ user: '-o' },
+		{ port: '65536' },
+		{ port: '0' },
+		{ command: 'echo hello' }
+	])
+		assert.throws(() => sshArgs({ address: 'test.invalid', ...change }));
+	assert.equal(storeBridge('ssh-manager', 'show', 'unknown build'), undefined);
+});
+
 const { mapCommand, sleepRequest } = require(bundle('linux'));
 const { inspectExtension } = require(bundle('diagnostics'));
 const fixtures = process.env.FLAREUP_STORE_FIXTURES;
@@ -275,7 +304,7 @@ test(
 );
 
 test(
-	'Store Color Picker converts selected red and flags native helper requirements',
+	'Store Color Picker converts selected red and detects the Linux picker',
 	{ skip: !fixtures },
 	async (t) => {
 		const s = session(t, host, { get_selected_text: '#ff0000' });
@@ -285,14 +314,14 @@ test(
 		);
 		const commands = inspectExtension(join(plugins, 'color-picker'));
 		assert.match(
-			commands.find((c) => c.name === 'pick-color').warnings.join(' '),
-			/native helpers/
+			commands.find((c) => c.name === 'pick-color').adapters.join(' '),
+			/desktop portal/
 		);
 	}
 );
 
 test(
-	'Store SSH Manager saves and reloads a dummy connection and reports unsupported AppleScript',
+	'Store SSH Manager saves and reloads a dummy connection and opens it in a test terminal',
 	{ skip: !fixtures },
 	async (t) => {
 		const create = session(t, host, {});
@@ -314,12 +343,32 @@ test(
 		assert.ok(
 			inspectExtension(join(plugins, 'ssh-manager'))
 				.find((c) => c.name === 'show')
-				.warnings.some((w) => w.includes('osascript'))
+				.adapters.some((w) => w.includes('OpenSSH'))
 		);
 		// The child has no system tools in PATH and receives no live desktop RPCs.
 		const open = await show.wait((m) => m.payload?.props?.title === 'Open Connection');
 		show.fire(open.id, 'onAction');
-		await show.wait((m) => m.type === 'SHOW_TOAST' && m.payload.message?.includes('AppleScript'));
+		await show.wait(
+			(m) => m.type === 'SHOW_TOAST' && m.payload.message?.includes('x-terminal-emulator')
+		);
+		const log = join(dir, 'terminal.args');
+		writeFileSync(
+			join(dir, 'x-terminal-emulator'),
+			`#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/terminal.args"
+`,
+			{ mode: 0o755 }
+		);
+		show.fire(open.id, 'onAction');
+		for (let i = 0; i < 100 && !require('node:fs').existsSync(log); i++) await delay(25);
+		assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'), [
+			'-e',
+			'/usr/bin/ssh',
+			'-p',
+			'22',
+			'--',
+			'test@host.invalid'
+		]);
 	}
 );
 
@@ -342,6 +391,41 @@ test(
 				c.name
 			);
 			assert.ok(!s.messages.some((m) => m.type === 'open'));
+		}
+	}
+);
+
+test(
+	'Store Pick Color formats portal RGB and leaves clipboard alone on cancellation or error',
+	{ skip: !fixtures },
+	async (t) => {
+		for (const status of [0, 1, 2]) {
+			const mock = join(dir, 'pick' + status + '.cjs');
+			writeFileSync(
+				mock,
+				readFileSync(host, 'utf8').replace(
+					'def portal():',
+					() =>
+						readFileSync(join(__dirname, 'picker.py'), 'utf8').replace('STATUS', String(status)) +
+						'\ndef portal():'
+				)
+			);
+			const s = session(t, mock, {});
+			s.launch('color-picker', 'pick-color', 'no-view');
+			await s.wait((m) => m.payload === 'No-view command finished.');
+			const copies = s.messages
+				.filter((m) => m.payload?.command === 'clipboard_copy')
+				.map((m) => m.payload.params.content.text);
+			assert.deepEqual(
+				copies,
+				status === 0 ? ['#FF8000'] : [],
+				JSON.stringify(s.messages).slice(-1100)
+			);
+			assert.equal(
+				s.messages.some((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('Failed picking')),
+				status === 2
+			);
+			s.close();
 		}
 	}
 );

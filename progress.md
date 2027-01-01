@@ -99,3 +99,9 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Fixed the QR form crash, empty field handling and data URL rendering. A frontend replay rendered both checkboxes and the PNG preview. ZBar independently decoded the typed, clipboard and selected-text PNGs to the same input.
 - Color conversion produced twelve formats. Favorites and organization rendered empty states. The picker and wheel failed on a nested Raycast API import. The package includes macOS and Windows helpers. SSH entries persisted but launching a connection required AppleScript. All 41 DevUtils commands reported that the separate app was missing.
 - Diagnostics now warn about native helpers, companion apps and tool names passed without absolute paths. Translate uses afplay for optional speech. Its live text translation still passed.
+
+## Linux SSH and screen picking — 2027-01-01
+
+- Added command-hash-specific bridges for the reviewed SSH Manager and Color Picker releases. Updates need review before those bridges run. DevUtils was left alone.
+- The 11 compatibility checks passed with six pinned archives. SSH Manager saved and reopened a dummy host, reported a missing terminal and passed the expected argument vector to a recording terminal. No SSH connection was made. Pick Color converted simulated desktop portal RGB to #FF8000 and skipped copying on cancel and failure.
+- The packaged Node host also passed the SSH fixture and the no-desktop color failure check. The isolated X11 probe could not run because this sandbox blocks Xvfb sockets. Actual Ghostty launch, screen sampling and a live Wayland portal still need desktop verification.

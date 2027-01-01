@@ -16,6 +16,13 @@ At launch, the host resolves direct CommonJS dependencies from the extension's b
 
 Adapters operate on argument vectors in the command's direct child_process imports. Shell programs, nested package imports, macOS binaries, and arbitrary AppleScript require separate support. No wrappers are added to the user's PATH. The Coffee adapter checks helper identity when translating process listings and leaves PID, user and start time checks in the extension.
 
+### Store command bridges
+
+SSH Manager and Color Picker check the operating system before spawning a helper. The host substitutes specific calls in memory only for reviewed command hashes in `sidecar/src/store-bridges.ts`. New builds use the original command until reviewed. Installed files stay unchanged.
+
+- **Open Connection** sends a structured host, optional username, port and identity file or an SSH config alias to /usr/bin/ssh. It tries x-terminal-emulator, gnome-terminal and xterm in order. The launcher does not interpret AppleScript or run a shell. OpenSSH still applies the user's SSH config.
+- **Pick Color** requires python3-gi. Under X11 it uses GTK 3 (gir1.2-gtk-3.0) to read one pixel on left click. Escape or another mouse button cancels. Under Wayland it requests PickColor from the desktop portal. The extension handles history, formatting and copying.
+
 ### Verification
 
 Run `pnpm test` for offline tests. Run `bash scripts/check-raycast-store.sh` on Linux for the additional live tests. The script uses curl, jq, sha256sum, unzip, Python 3 and the project's Node dependencies. It checks all six archive hashes before executing their commands in temporary profiles. If a package changes, review the new archive before updating its hash. The tests run third-party code with the caller's user permissions.
@@ -24,14 +31,14 @@ Translate sends the test phrases “Good morning” and “Καλημέρα” t
 
 ### Additional Store coverage
 
-The tests supply synthetic clipboard text, selected text and app lists. The SSH test uses a temporary home and a dummy host with no terminal or SSH tools on the test path. Passing a test for a known limitation means FlareUp reported the expected failure.
+The tests supply synthetic clipboard text, selected text and app lists. The SSH test checks missing-terminal handling and records the arguments with a stand-in terminal. It makes no network connection. The picker tests simulate portal selection, cancellation and failure. Run `node sidecar/tests/x11-picker.cjs` with Xvfb, xauth, xsetroot and xdotool to exercise a real X11 click and Escape on an isolated display. Passing a test for a known limitation means FlareUp reported the expected failure.
 
-| Extension              | Exercise                                                                                            | Remaining gap                                                                                         |
-| ---------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| QR Code Generator      | Generate a PNG from typed, clipboard and selection input. Render the checkbox and separator fields. | Saving, link shortening and tracking options need separate checks.                                    |
-| Color Picker           | Convert selected red to RGB. Detect package-specific native helpers.                                | Screen picking and the wheel need a nested API import and a Linux replacement for the native helpers. |
-| SSH Connection Manager | Save and reload an entry and verify its connection string.                                          | Opening a terminal requires AppleScript in this package.                                              |
-| DevUtils               | Exercise the missing-app response for all 41 commands.                                              | The commands hand work off to the separate DevUtils app.                                              |
+| Extension              | Exercise                                                                                            | Remaining gap                                                              |
+| ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| QR Code Generator      | Generate a PNG from typed, clipboard and selection input. Render the checkbox and separator fields. | Saving, link shortening and tracking options need separate checks.         |
+| Color Picker           | Convert selected red to RGB and copy a picked color.                                                | The separate color wheel and cross-extension callbacks remain unsupported. |
+| SSH Connection Manager | Save and reload a connection, check its connection string and launch a terminal.                    | Custom remote commands and macOS terminal preferences are unsupported.     |
+| DevUtils               | Exercise the missing-app response for all 41 commands.                                              | The commands hand work off to the separate DevUtils app.                   |
 
 ## Overview
 

@@ -1,6 +1,7 @@
 import React from 'react';
 import { updateContainer } from './reconciler';
 import { reportFailure, writeLog, writeOutput } from './io';
+import { adaptStoreCommand, flareupNative } from './store-bridges';
 import { createPluginRequire } from './compatibility';
 import { inspect } from 'util';
 import * as fs from 'fs';
@@ -72,13 +73,15 @@ export const runPlugin = (
 		}
 	};
 
+	const adapted = adaptStoreCommand(pluginName, environment.commandName, scriptText);
 	const scriptFunction = new Function(
 		'require',
 		'module',
 		'exports',
 		'React',
 		'console',
-		scriptText
+		...(adapted === scriptText ? [] : ['flareupNative']),
+		adapted
 	);
 
 	const mockConsole = {
@@ -98,7 +101,8 @@ export const runPlugin = (
 		pluginModule,
 		pluginModule.exports,
 		React,
-		mockConsole
+		mockConsole,
+		...(adapted === scriptText ? [] : [flareupNative])
 	);
 
 	const PluginRoot = pluginModule.exports.default;

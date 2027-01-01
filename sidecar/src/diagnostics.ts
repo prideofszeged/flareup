@@ -1,3 +1,4 @@
+import { storeBridge } from './store-bridges';
 import { createRequire, isBuiltin } from 'node:module';
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, sep, resolve } from 'node:path';
@@ -50,6 +51,9 @@ export function inspectExtension(directory: string) {
 		try {
 			if (!/^[\w.-]+$/.test(name)) throw Error('Invalid command name');
 			const code = readFileSync(entry, 'utf8');
+			const bridge = storeBridge(manifest.name, name, code);
+			if (bridge === 'ssh') adapters.add('Open Connection → Linux terminal and OpenSSH');
+			if (bridge === 'picker') adapters.add('Pick Color → X11 or desktop portal (python3-gi)');
 			for (const match of code.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
 				const key = match[1]!;
 				if (provided(key)) continue;
@@ -62,7 +66,10 @@ export function inspectExtension(directory: string) {
 			}
 			if (mode !== 'view' && mode !== 'no-view') warnings.add('Unsupported command mode: ' + mode);
 			const mentions = (tool: string) => new RegExp(`["'](?:/usr/bin/)?${tool}["']`).test(code);
-			if (code.includes('compiled_raycast_swift') || code.includes('compiled_raycast_rust'))
+			if (
+				bridge !== 'picker' &&
+				(code.includes('compiled_raycast_swift') || code.includes('compiled_raycast_rust'))
+			)
 				warnings.add('Check bundled native helpers for a Linux executable');
 			if (
 				code.includes('getApplications') &&
@@ -85,6 +92,7 @@ export function inspectExtension(directory: string) {
 				if (!installed(linux)) warnings.add('Install ' + linux + ' for ' + tool);
 			}
 			for (const tool of ['pmset', 'osascript', 'lsappinfo', 'sips', 'afplay', 'say', 'mdfind']) {
+				if (bridge === 'ssh' && tool === 'osascript') continue;
 				if (mentions(tool) || code.includes('/usr/bin/' + tool))
 					warnings.add('May require unsupported macOS tool: ' + tool);
 			}
