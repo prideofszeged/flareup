@@ -1,5 +1,27 @@
 # Extension Compatibility Layer
 
+## Inspecting a Store package
+
+Run `flareup-host --inspect-extension /path/to/unpacked-extension` to print a JSON report for each command. The directory must contain the Store package.json. The scan reads files without launching commands. It checks literal CommonJS imports and identifies likely platform calls. Conditional code may trigger a warning, and dynamically constructed dependencies may be missed. A clean report does not establish runtime support.
+
+At launch, the host resolves direct CommonJS dependencies from the extension's bundled node_modules, including subpath exports. It supplies React and the Raycast API, renders actions and details through React, and stores LocalStorage records under the app's extension-storage directory. These records persist across restarts and are ordinary private files, unsuitable for secrets. Missing dependencies produce a launcher message. The host does not run package installers.
+
+### Linux command adapters
+
+| Direct command                       | Linux behavior                                                                                                                                                                                                   |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pbcopy` and `pbpaste`               | Use wl-clipboard on Wayland or xclip on X11. Clipboard options are unsupported.                                                                                                                                  |
+| `open`                               | Pass one path or URL to xdg-open. App selection flags are unsupported.                                                                                                                                           |
+| `spawn('/usr/bin/caffeinate', args)` | Request idle or suspend inhibition from org.gnome.SessionManager through python3-gi. Support timed and PID-bound sessions. Reject AC-only and disk-only requests. Ignore disk flags paired with idle or suspend. |
+
+Adapters operate on argument vectors in the command's direct child_process imports. Shell programs, nested package imports, macOS binaries, and arbitrary AppleScript require separate support. No wrappers are added to the user's PATH. The Coffee adapter checks helper identity when translating process listings and leaves PID, user and start time checks in the extension.
+
+### Verification
+
+Run `pnpm test` for offline tests. Run `bash scripts/check-raycast-store.sh` on Linux for the additional live tests. The script uses curl, jq, sha256sum, unzip, Python 3 and the project's Node dependencies. It checks both archive hashes before executing their commands in temporary profiles. If either package changes, review the new archive before updating its hash. The tests run third-party code with the caller's user permissions.
+
+Translate sends the test phrases “Good morning” and “Καλημέρα” to Google with selected-text autofill disabled. Coffee exercises timed and indefinite sessions with a simulated session manager. Verify desktop behavior separately by checking the session manager's inhibitor list before, during and after a short Coffee session. Menu-bar refresh, battery policies and macOS-specific status tools remain outside this test.
+
 ## Overview
 
 The extension compatibility layer provides Linux equivalents for macOS-specific APIs commonly used in Raycast extensions. This allows many Raycast extensions to run on FlareUp without modification.

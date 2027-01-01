@@ -145,7 +145,7 @@ export function optimizeCommitBuffer(buffer: Command[]): Command[] {
 
 	for (const ids of propsToIdMap.values()) {
 		if (ids.length > PROPS_TEMPLATE_THRESHOLD) {
-			const templateId = ids[0];
+			const templateId = ids[0]!;
 			const prototypePayload = idToPayloadMap.get(templateId)!;
 
 			finalOps.push({

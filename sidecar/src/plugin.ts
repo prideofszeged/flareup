@@ -1,37 +1,15 @@
 import React from 'react';
 import { updateContainer } from './reconciler';
-import { writeLog, writeOutput } from './io';
-import { getRaycastApi } from './api';
+import { reportFailure, writeLog, writeOutput } from './io';
+import { createPluginRequire } from './compatibility';
 import { inspect } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { PluginInfo, Preference } from '@flareup/protocol';
 import { environment } from './api/environment';
 import { config } from './config';
-import * as ReactJsxRuntime from 'react/jsx-runtime';
+
 import { aiContext, setCurrentPlugin } from './state';
-
-const createPluginRequire =
-	() =>
-	(moduleName: string): unknown => {
-		if (moduleName === 'react') {
-			return React;
-		}
-
-		if (moduleName.startsWith('@raycast/api')) {
-			return getRaycastApi();
-		}
-
-		if (moduleName === 'react') {
-			return React;
-		}
-
-		if (moduleName === 'react/jsx-runtime') {
-			return ReactJsxRuntime;
-		}
-
-		return require(moduleName);
-	};
 
 export const loadPlugin = (pluginPath: string): string => {
 	try {
@@ -51,7 +29,7 @@ interface LaunchProps {
 }
 
 export const runPlugin = (
-	pluginPath?: string,
+	pluginPath: string | undefined,
 	mode: 'view' | 'no-view' = 'view',
 	aiAccessStatus: boolean
 ): void => {
@@ -84,6 +62,7 @@ export const runPlugin = (
 
 	environment.assetsPath = path.join(config.pluginsDir, pluginName, 'assets');
 	environment.extensionName = pluginName;
+	environment.commandName = path.basename(pluginPath, '.js');
 
 	setCurrentPlugin(pluginName, preferences);
 
@@ -114,7 +93,13 @@ export const runPlugin = (
 		}
 	};
 
-	scriptFunction(createPluginRequire(), pluginModule, pluginModule.exports, React, mockConsole);
+	scriptFunction(
+		createPluginRequire(path.resolve(pluginPath)),
+		pluginModule,
+		pluginModule.exports,
+		React,
+		mockConsole
+	);
 
 	const PluginRoot = pluginModule.exports.default;
 
@@ -129,13 +114,14 @@ export const runPlugin = (
 
 	if (mode === 'no-view') {
 		if (typeof PluginRoot === 'function') {
-			(PluginRoot as (props: LaunchProps) => Promise<void>)(launchProps)
+			Promise.resolve((PluginRoot as (props: LaunchProps) => Promise<void>)(launchProps))
 				.then(() => {
 					writeLog('No-view command finished.');
 					writeOutput({ type: 'go-back-to-plugin-list', payload: {} });
 				})
 				.catch((e) => {
 					writeLog(`No-view command failed: ${e}`);
+					reportFailure(e);
 					writeOutput({ type: 'go-back-to-plugin-list', payload: {} });
 				});
 		} else {
@@ -143,7 +129,10 @@ export const runPlugin = (
 		}
 	} else {
 		writeLog('Plugin loaded. Initializing React render...');
-		const AppElement = React.createElement(PluginRoot as React.ComponentType, launchProps);
+		const AppElement = React.createElement(
+			PluginRoot as React.ComponentType<LaunchProps>,
+			launchProps
+		);
 		updateContainer(AppElement, () => {
 			writeLog('Initial render complete');
 		});

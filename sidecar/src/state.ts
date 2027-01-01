@@ -1,4 +1,5 @@
-import type { AnyInstance, Container, Toast } from './types';
+import type { Toast } from '@raycast/api';
+import type { AnyInstance, Container } from './types';
 import type { Command, Preference } from '@flareup/protocol';
 import type React from 'react';
 

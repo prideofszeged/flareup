@@ -38,7 +38,10 @@
 
 	$effect(() => {
 		if (componentProps) {
-			register(componentProps.id, displayValue);
+			register(
+				componentProps.id,
+				componentProps.inputType ? { localDate: displayValue ?? '' } : displayValue
+			);
 		}
 	});
 
@@ -74,6 +77,9 @@
 		</label>
 		<div class="w-full">
 			<Input
+				type={componentProps.inputType ?? 'text'}
+				min={componentProps.min}
+				max={componentProps.max}
 				bind:ref={inputRef}
 				id={componentProps.id}
 				placeholder={componentProps.placeholder}

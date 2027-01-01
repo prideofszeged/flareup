@@ -1,10 +1,10 @@
 import { createWrapperComponent, createSlottedComponent } from '../utils';
 
-const List = createSlottedComponent('List', ['searchBarAccessory']);
+const List = createSlottedComponent('List', ['searchBarAccessory', 'actions']);
 const ListItem = createSlottedComponent('List.Item', ['detail', 'actions']);
 
 const ListSection = createWrapperComponent('List.Section');
-const ListEmptyView = createWrapperComponent('List.EmptyView');
+const ListEmptyView = createSlottedComponent('List.EmptyView', ['actions']);
 const ListDropdown = createWrapperComponent('List.Dropdown');
 const ListDropdownItem = createWrapperComponent('List.Dropdown.Item');
 const ListDropdownSection = createWrapperComponent('List.Dropdown.Section');

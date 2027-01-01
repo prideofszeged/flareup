@@ -3,7 +3,7 @@ import { Color } from './colors';
 import { Cache } from './cache';
 import { Icon } from './icon';
 import { LaunchType, Toast } from './types';
-import { createLocalStorage } from './utils';
+import { createLocalStorage } from './storage';
 import { useNavigation } from './navigation';
 import { List } from './components/list';
 import { Grid } from './components/grid';
@@ -43,7 +43,7 @@ const Image = {
 };
 
 export const getRaycastApi = () => {
-	const LocalStorage = createLocalStorage();
+	const LocalStorage = createLocalStorage(currentPluginName ?? 'default');
 
 	return {
 		LocalStorage,
@@ -52,6 +52,7 @@ export const getRaycastApi = () => {
 		Icon,
 		Image,
 		LaunchType,
+		PopToRootType: { Immediate: 'immediate', Suspended: 'suspended', Default: 'default' },
 		Toast,
 		OAuth,
 		AI: {
@@ -99,8 +100,7 @@ export const getRaycastApi = () => {
 			return Promise.resolve();
 		},
 		popToRoot: async () => {
-			// Navigate back to plugin list - extensions handle this themselves
-			// by completing execution which triggers go-back-to-plugin-list
+			writeOutput({ type: 'go-back-to-plugin-list', payload: {} });
 		},
 		useNavigation,
 		usePersistentState: <T>(

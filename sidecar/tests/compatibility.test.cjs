@@ -1,0 +1,225 @@
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, cpSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { buildSync } = require('esbuild');
+const { Unpackr } = require('msgpackr');
+const { inflateSync } = require('node:zlib');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const dir = mkdtempSync(join(tmpdir(), 'flareup-compat-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+function bundle(name) {
+	const outfile = join(dir, name + '.cjs');
+	buildSync({
+		entryPoints: [resolve(__dirname, '../src/' + name + '.ts')],
+		platform: 'node',
+		bundle: true,
+		outfile
+	});
+	return outfile;
+}
+const host = bundle('index');
+const { mapCommand, sleepRequest } = require(bundle('linux'));
+const { inspectExtension } = require(bundle('diagnostics'));
+const fixtures = process.env.FLAREUP_STORE_FIXTURES;
+const data = join(dir, 'data');
+const plugins = join(data, 'plugins');
+mkdirSync(plugins, { recursive: true });
+writeFileSync(
+	join(data, 'preferences.json'),
+	JSON.stringify({ translate: { lang1: 'el', lang2: 'en', autoInput: false } })
+);
+const options = ['--data-dir=' + data, '--cache-dir=' + join(dir, 'cache')];
+
+function session(t, binary = host) {
+	const child = spawn(process.execPath, [binary, ...options], {
+		cwd: dir,
+		env: {
+			...process.env,
+			HOME: dir,
+			XDG_DATA_HOME: data,
+			DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + join(dir, 'no-live-bus'),
+			XDG_RUNTIME_DIR: dir
+		}
+	});
+	t.after(() => child.kill());
+	let buf = Buffer.alloc(0),
+		err = '';
+	const messages = [],
+		decoder = new Unpackr();
+	child.stderr.on('data', (b) => (err += b));
+	child.stdout.on('data', (b) => {
+		buf = Buffer.concat([buf, b]);
+		while (buf.length >= 4) {
+			const header = buf.readUInt32BE(),
+				size = header & 0x7fffffff;
+			if (buf.length < 4 + size) return;
+			const bytes = buf.subarray(4, 4 + size);
+			buf = buf.subarray(4 + size);
+			const m = decoder.unpack(header >>> 31 ? inflateSync(bytes) : bytes);
+			if (m.type === 'BATCH_UPDATE') messages.push(...m.payload);
+			else messages.push(m);
+		}
+	});
+	function send(action, payload) {
+		child.stdin.write(JSON.stringify({ action, payload }) + '\n');
+	}
+	return {
+		launch(extension, name, mode = 'view') {
+			send('run-plugin', { pluginPath: join(plugins, extension, name + '.js'), mode });
+		},
+		fire(instanceId, handlerName, ...args) {
+			send('dispatch-event', { instanceId, handlerName, args });
+		},
+		async wait(predicate) {
+			for (let i = 0; i < 240; i++) {
+				const m = messages.find(predicate);
+				if (m) return m.payload;
+				if (child.exitCode !== null) break;
+				await delay(50);
+			}
+			assert.fail(JSON.stringify(messages.slice(-5)) + err.slice(-500));
+		},
+		messages,
+		close() {
+			child.kill();
+		}
+	};
+}
+test('maps argument vectors without parsing shell commands', () => {
+	assert.deepEqual(mapCommand('/usr/bin/pbpaste', [], true), ['wl-paste', ['--no-newline']]);
+	assert.deepEqual(mapCommand('pbcopy', [], false), ['xclip', ['-selection', 'clipboard', '-in']]);
+	assert.deepEqual(mapCommand('/usr/bin/open', [['a file; other']]), [
+		'xdg-open',
+		['a file; other']
+	]);
+	assert.throws(() => mapCommand('open', [['-a', 'Safari']]));
+	assert.deepEqual(mapCommand('/bin/sh', [['-c', 'echo ok']]), ['/bin/sh', ['-c', 'echo ok']]);
+	assert.deepEqual(sleepRequest(['-u', '-dmi', '-t', '20']), ['12', '20', '0']);
+	for (const args of [['-t', 'oops'], ['-s'], ['-w', '0'], ['-m'], ['sh']])
+		assert.throws(() => sleepRequest(args));
+});
+test('missing modules do not kill the host and React owns nested action hooks', async (t) => {
+	const d = join(plugins, 'sample');
+	mkdirSync(d);
+	const dep = join(d, 'node_modules', 'example');
+	mkdirSync(dep, { recursive: true });
+	writeFileSync(join(dep, 'package.json'), JSON.stringify({ exports: { './lite': './lite.js' } }));
+	writeFileSync(join(dep, 'lite.js'), "module.exports = 'Nested action'");
+	writeFileSync(
+		join(d, 'package.json'),
+		JSON.stringify({ name: 'sample', commands: [{ name: 'bad', mode: 'view' }] })
+	);
+	writeFileSync(join(d, 'bad.js'), "require('not-installed-here')");
+	assert.match(inspectExtension(d)[0].warnings[0], /not-installed-here/);
+	writeFileSync(
+		join(d, 'good.js'),
+		`
+ const {List,Action,ActionPanel}=require('@raycast/api');
+ const h=React.createElement;
+ function Actions(){const label=React.useMemo(()=>require('example/lite'),[]);return h(ActionPanel,null,h(Action,{title:label}));}
+ module.exports.default=()=>h(List,{actions:h(Actions)});
+ `
+	);
+	const s = session(t);
+	s.launch('sample', 'bad');
+	await s.wait((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('not-installed-here'));
+	s.launch('sample', 'good');
+	await s.wait((m) => m.payload?.props?.title === 'Nested action');
+	await s.wait((m) => m.payload?.namedChildren?.actions);
+});
+test('unavailable session manager reports failure and does not announce success', async (t) => {
+	const d = join(plugins, 'fail-closed');
+	mkdirSync(d);
+	writeFileSync(
+		join(d, 'test.js'),
+		`
+ module.exports.default=async()=>new Promise((resolve,reject)=>{
+ const proc=require('node:child_process').spawn('/usr/bin/caffeinate',['-i','-t','1']);
+ proc.once('error',reject);proc.once('spawn',resolve);
+ });
+ `
+	);
+	const s = session(t);
+	s.launch('fail-closed', 'test', 'no-view');
+	await s.wait((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('Could not inhibit sleep'));
+	assert.ok(!s.messages.some((m) => m.payload === 'No-view command finished.'));
+});
+if (fixtures) {
+	for (const slug of ['translate', 'coffee'])
+		cpSync(join(fixtures, slug), join(plugins, slug), { recursive: true });
+}
+test(
+	'Store Translate loads its dependencies, translates and offers the right copy action',
+	{ skip: !fixtures },
+	async (t) => {
+		const report = inspectExtension(join(plugins, 'translate')).find((c) => c.name === 'translate');
+		assert.ok(report.dependencies.includes('dequal/lite'));
+		assert.deepEqual(report.warnings, []);
+		const s = session(t);
+		s.launch('translate', 'translate');
+		const root = await s.wait((m) => m.type === 'CREATE_INSTANCE' && m.payload.type === 'List');
+		s.fire(root.id, 'onSearchTextChange', 'Good morning');
+		await s.wait((m) => m.payload?.props?.title === 'Καλημέρα');
+		const copies = s.messages
+			.filter((m) => m.payload?.type === 'Action.CopyToClipboard')
+			.map((m) => m.payload.id);
+		await s.wait((m) => copies.includes(m.payload?.id) && m.payload?.props?.content === 'Καλημέρα');
+		s.fire(root.id, 'onSearchTextChange', 'Καλημέρα');
+		await s.wait((m) => m.payload?.props?.title === 'Good morning');
+	}
+);
+test(
+	'Store Coffee renders a date/time picker and manages an inhibitor across host restarts',
+	{ skip: !fixtures },
+	async (t) => {
+		// Replace only the bus boundary. Leave the Store archive, helper process,
+		// acknowledgement, PID checks, session persistence and signalling intact.
+		const mock = join(dir, 'mock.cjs');
+		writeFileSync(
+			mock,
+			readFileSync(host, 'utf8').replace(
+				'from gi.repository import Gio, GLib',
+				readFileSync(join(__dirname, 'session.py'), 'utf8')
+			)
+		);
+		async function run(name) {
+			const h = session(t, mock);
+			h.launch('coffee', name, 'no-view');
+			await h.wait((m) => m.payload === 'No-view command finished.');
+			h.close();
+			return h.messages.find((m) => m.type === 'SHOW_HUD').payload.title;
+		}
+		const s = session(t, mock);
+		s.launch('coffee', 'caffeinateUntil');
+		const field = await s.wait((m) => m.payload?.props?.inputType === 'datetime-local');
+		const submit = await s.wait((m) => m.payload?.type === 'Action.SubmitForm');
+		s.fire(submit.id, 'onSubmit', { target: { localDate: field.props.defaultValue } });
+		await s.wait((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('until'));
+		s.close();
+		assert.match(await run('decaffeinate'), /stopped/);
+		assert.match(await run('caffeinate'), /now caffeinated/);
+		const [pid, flags] = readFileSync(join(dir, 'inhibitions'), 'utf8')
+			.trim()
+			.split('\n')
+			.at(-1)
+			.split(' ')
+			.map(Number);
+		assert.equal(flags, 12);
+		process.kill(pid, 0);
+		assert.match(await run('decaffeinate'), /stopped/);
+		for (let n = 0; n < 40; n++) {
+			try {
+				if (readFileSync('/proc/' + pid + '/cmdline').length === 0) return;
+			} catch (e) {
+				if (e.code === 'ENOENT') return;
+				throw e;
+			}
+			await delay(50);
+		}
+		assert.fail('Coffee helper still running');
+	}
+);

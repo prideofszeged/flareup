@@ -16,7 +16,7 @@
 		"format": "prettier --write .",
 		"lint": "prettier --check . && eslint .",
 		"test:unit": "vitest",
-		"test": "npm run test:unit -- --run"
+		"test": "pnpm --dir sidecar check && pnpm --dir sidecar test && npm run test:unit -- --run"
 	},
 	"license": "MIT",
 	"dependencies": {

@@ -80,8 +80,8 @@
 			"name": "Extension diagnostics",
 			"description": "Identify missing requirements and suggest Linux substitutes per extension command.",
 			"dependencies": ["feat-005"],
-			"status": "not-started",
-			"evidence": ""
+			"status": "in-progress",
+			"evidence": "The sidecar inspects individual commands and adapts supported Linux calls. Store tests cover Translate and Coffee. Live Cinnamon sleep inhibition remains unverified."
 		},
 		{
 			"id": "feat-012",

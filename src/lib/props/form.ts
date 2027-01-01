@@ -8,6 +8,9 @@ export const FormPropsSchema = z.object({
 export type FormProps = z.infer<typeof FormPropsSchema>;
 
 export const FormTextFieldPropsSchema = z.object({
+	inputType: z.enum(['date', 'datetime-local']).optional(),
+	min: z.string().optional(),
+	max: z.string().optional(),
 	id: z.string(),
 	autoFocus: z.boolean().default(false),
 	defaultValue: z.string().optional(),

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { invokeCommand } from './rpc';
 import type * as api from '@raycast/api';
 
@@ -17,6 +18,10 @@ function normalizeContent(content: string | number | api.Clipboard.Content): Cli
 	if (typeof content === 'string' || typeof content === 'number') {
 		return { text: String(content) };
 	}
+	if ('file' in content)
+		return {
+			file: content.file instanceof URL ? fileURLToPath(content.file) : String(content.file)
+		};
 	return content;
 }
 
@@ -33,7 +38,8 @@ export const Clipboard: typeof api.Clipboard = {
 		return invokeCommand<void>('clipboard_clear', {});
 	},
 	async read(options) {
-		return invokeCommand<ReadResult>('clipboard_read', { offset: options?.offset });
+		const result = await invokeCommand<ReadResult>('clipboard_read', { offset: options?.offset });
+		return { ...result, text: result.text ?? '' };
 	},
 	async readText(options) {
 		const result = await invokeCommand<ReadResult>('clipboard_read_text', {
