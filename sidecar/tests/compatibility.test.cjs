@@ -412,6 +412,24 @@ test(
 				)
 			);
 			const s = session(t, mock, {});
+			if (status === 0) {
+				const wheel = session(t, mock, {});
+				wheel.launch('color-picker', 'color-wheel');
+				const png = readFileSync(
+					join(plugins, 'color-picker/assets/rgb-color-wheel.png'),
+					'base64'
+				);
+				await wheel.wait(
+					(m) =>
+						m.payload?.props?.markdown === '![RGB Color Wheel](data:image/png;base64,' + png + ')'
+				);
+				await wheel.wait(
+					(m) =>
+						m.payload?.command === 'clipboard_copy' && m.payload.params.content.text === '#FF8000'
+				);
+				await wheel.wait((m) => m.type === 'close-main-window');
+				wheel.close();
+			}
 			s.launch('color-picker', 'pick-color', 'no-view');
 			await s.wait((m) => m.payload === 'No-view command finished.');
 			const copies = s.messages
@@ -510,6 +528,18 @@ test(
 		s.close();
 		const offline = session(t, host, {});
 		offline.launch(slug, 'search');
+		const submit = await offline.wait(
+			(m) => m.payload?.props?.title === 'Search Spotify in Browser'
+		);
+		offline.fire(submit.id, 'onSubmit', { query: '   ' });
+		await offline.wait((m) => m.payload?.title === 'Enter a Spotify search');
+		offline.fire(submit.id, 'onSubmit', { query: '  α & b/c?  ' });
+		await offline.wait(
+			(m) =>
+				m.type === 'open' &&
+				m.payload.target === 'https://open.spotify.com/search/%CE%B1%20%26%20b%2Fc%3F'
+		);
+		offline.launch(slug, 'yourLibrary');
 		await offline.wait((m) => m.type === 'SHOW_HUD' && m.payload.title.includes('Try Now Playing'));
 		offline.launch(slug, 'next', 'no-view');
 		await offline.wait(

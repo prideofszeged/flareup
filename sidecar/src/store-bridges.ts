@@ -10,6 +10,18 @@ import { picker } from './picker';
 export function storeBridge(extension: string, command: string, source: string) {
 	if (process.platform !== 'linux') return;
 	const digest = () => createHash('sha256').update(source).digest('hex');
+	if (
+		extension === 'spotify-player' &&
+		command === 'search' &&
+		digest() === '35d2271013f1f9913aa051bbce9ce6eb2f715a537077e34c021880a4fd6407ba'
+	)
+		return 'spotifySearch';
+	if (
+		extension === 'color-picker' &&
+		command === 'color-wheel' &&
+		digest() === '751f05a8f1d1a73d6c5672033440e67e34fc7fba04e275479bcd33be796689fc'
+	)
+		return 'wheel';
 	if (extension === 'spotify-player' && spotifyCommands[command] === digest()) return 'spotify';
 	if (
 		extension === 'ssh-manager' &&
@@ -26,22 +38,30 @@ export function storeBridge(extension: string, command: string, source: string) 
 }
 export function adaptStoreCommand(extension: string, command: string, source: string) {
 	switch (storeBridge(extension, command, source)) {
+		case 'spotifySearch':
 		case 'spotify':
 			return 'module.exports.default = flareupNative.spotify(' + JSON.stringify(command) + ')';
 		case 'ssh':
 			return source.replace('await Tt(e)', 'await flareupNative.ssh(e,Ae)');
-		case 'picker':
-			return (
-				source
-					.replace('await ge("pick_color")', 'await flareupNative.pick()')
-					// The normal launcher has no cross-extension callback context.
-					.replace('require("raycast-cross-extension")', 'flareupNative.callbacks')
+		case 'wheel':
+			// Keep the Store wheel, format preferences and history. The detail renderer
+			// cannot resolve asset paths relative to an extension.
+			return pickerSource(
+				source.replace('"![RGB Color Wheel](rgb-color-wheel.png)"', 'flareupNative.wheel()'),
+				'ye'
 			);
+		case 'picker':
+			return pickerSource(source, 'ge');
 		default:
 			return source;
 	}
 }
 
+function pickerSource(source: string, helper: string) {
+	return source
+		.replace('await ' + helper + '("pick_color")', 'await flareupNative.pick()')
+		.replace('require("raycast-cross-extension")', 'flareupNative.callbacks');
+}
 interface Connection {
 	name: string;
 	user?: string;

@@ -117,3 +117,9 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Added a manual stable release check under Settings → About, with explicit install and restart steps for the Ubuntu amd64 package. The installer rechecks the release, package digest, byte count and Debian fields before requesting authorization. Version tags trigger release publication after package verification.
 - The standard checks passed with 68 frontend tests and four offline sidecar tests. All 139 Rust library tests passed. Local Rust 1.101 needed an explicit unit type in a temporary copy of wl-clipboard-rs, restored after testing. Local pkg-config files pointed to the installed Ubuntu runtime libraries. Neither workaround is part of the project.
 - Verified the publish script with a recording GitHub CLI and a deliberately mismatched checksum. GitHub returned 404 for the latest release. No release was published. Live package authorization, upgrade and restart remain untested.
+
+## 1.5.1 updater candidate and Store command fixes — 2027-01-01
+
+- Matched the installed Spotify Search and Color Wheel entry points to the reviewed Store packages. Search now submits explicitly to the Spotify web player. The wheel uses the bundled image and native picker, preserving Store formatting and history.
+- Aligned the four package version fields for the 1.5.0 → 1.5.1 test. A PR artifact alone will not appear as a stable release.
+- All 12 compatibility checks passed, including empty and encoded Spotify queries, wheel rendering and simulated portal copying. Added the existing X11 click and Escape probe to the package job. Live desktop behavior still needs verification.

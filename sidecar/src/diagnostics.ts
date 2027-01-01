@@ -52,6 +52,14 @@ export function inspectExtension(directory: string) {
 			if (!/^[\w.-]+$/.test(name)) throw Error('Invalid command name');
 			const code = readFileSync(entry, 'utf8');
 			const bridge = storeBridge(manifest.name, name, code);
+			if (bridge === 'spotifySearch')
+				return {
+					name,
+					mode,
+					dependencies: [],
+					adapters: ['Spotify Search → web player'],
+					warnings: []
+				};
 			if (bridge === 'spotify') {
 				adapters.add('Spotify desktop → MPRIS (python3-gi)');
 				return { name, mode, dependencies: [], adapters: [...adapters], warnings: [] };
@@ -59,6 +67,7 @@ export function inspectExtension(directory: string) {
 			if (manifest.name === 'spotify-player')
 				warnings.add('No reviewed Linux playback adapter for this Spotify command');
 			if (bridge === 'ssh') adapters.add('Open Connection → Linux terminal and OpenSSH');
+			if (bridge === 'wheel') adapters.add('Color Wheel → X11 or desktop portal (python3-gi)');
 			if (bridge === 'picker') adapters.add('Pick Color → X11 or desktop portal (python3-gi)');
 			for (const match of code.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
 				const key = match[1]!;
@@ -73,6 +82,7 @@ export function inspectExtension(directory: string) {
 			if (mode !== 'view' && mode !== 'no-view') warnings.add('Unsupported command mode: ' + mode);
 			const mentions = (tool: string) => new RegExp(`["'](?:/usr/bin/)?${tool}["']`).test(code);
 			if (
+				bridge !== 'wheel' &&
 				bridge !== 'picker' &&
 				(code.includes('compiled_raycast_swift') || code.includes('compiled_raycast_rust'))
 			)

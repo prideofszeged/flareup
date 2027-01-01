@@ -104,7 +104,18 @@ export const runPlugin = (
 			pluginModule.exports,
 			React,
 			mockConsole,
-			...(adapted === scriptText ? [] : [{ ...flareupNative, spotify }])
+			...(adapted === scriptText
+				? []
+				: [
+						{
+							...flareupNative,
+							spotify,
+							wheel: () =>
+								'![RGB Color Wheel](data:image/png;base64,' +
+								fs.readFileSync(path.join(pluginDir, 'assets', 'rgb-color-wheel.png'), 'base64') +
+								')'
+						}
+					])
 		);
 	} catch (error) {
 		if (

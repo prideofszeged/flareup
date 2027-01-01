@@ -1,3 +1,5 @@
+import { Form } from './api/components/form';
+import { open } from './api/environment';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import React, { createElement as h } from 'react';
@@ -102,6 +104,27 @@ function NowPlaying() {
 				})
 	);
 }
+function Search() {
+	const { TextField } = Form as typeof Form & { TextField: typeof Form };
+	const { SubmitForm } = Action as typeof Action & { SubmitForm: typeof Action };
+	async function onSubmit(values: { query?: string }) {
+		const query = values.query?.trim();
+		if (!query || query === '.' || query === '..') return showHUD('Enter a Spotify search');
+		await open('https://open.spotify.com/search/' + encodeURIComponent(query));
+	}
+	return h(
+		Form,
+		{
+			actions: h(ActionPanel, null, h(SubmitForm, { title: 'Search Spotify in Browser', onSubmit }))
+		},
+		h(TextField, {
+			id: 'query',
+			title: 'Spotify Search',
+			placeholder: 'Song, artist, album or podcast'
+		})
+	);
+}
 export function spotify(command: string) {
+	if (command === 'search') return Search;
 	return command === 'nowPlaying' ? NowPlaying : () => perform(command);
 }

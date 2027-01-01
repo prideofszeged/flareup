@@ -25,13 +25,13 @@ SSH Manager and Color Picker check the operating system before spawning a helper
 
 ### Spotify Player on Linux
 
-Open Spotify Desktop first. For 20 reviewed Store commands, FlareUp runs local replacements using the Spotify MPRIS service and python3-gi. It never falls back to another player. The original Store dependency bundle fails to resolve React. Updating a command changes its hash and disables its replacement until review.
+Search opens the Spotify web player in the default browser after you submit a query. For local playback, open Spotify Desktop first. For 20 reviewed Store commands, FlareUp runs local replacements using the Spotify MPRIS service and python3-gi. It never falls back to another player. The original Store dependency bundle fails to resolve React. Updating a command changes its hash and disables its replacement until review.
 
 - Use Now Playing to see the title and artists. The view refreshes after playback actions or with Refresh Now Playing. It does not poll while hidden.
 - Toggle playback, skip tracks, replay, seek by 15 seconds, adjust volume by 10 points or use presets, toggle shuffle and cycle repeat. Device support varies.
 - Current Track displays the title and artist. Copy commands provide the title and artists, a Spotify link or embed markup.
 
-The other 15 commands remain unsupported, including account search, library, playlists, device selection, custom volume input and menu-bar controls. The Store test uses a simulated session bus and checks typed calls, the active view, clipboard output and missing-session handling.
+The other 14 commands remain unsupported, including library, playlists, device selection, custom volume input and menu-bar controls. The Store test uses a simulated session bus and checks typed calls, the active view, clipboard output and missing-session handling.
 
 ### Verification
 
@@ -43,13 +43,13 @@ Translate sends the test phrases “Good morning” and “Καλημέρα” t
 
 The tests supply synthetic clipboard text, selected text and app lists. The SSH test checks missing-terminal handling and records the arguments with a stand-in terminal. It makes no network connection. The picker tests simulate portal selection, cancellation and failure. Run `node sidecar/tests/x11-picker.cjs` with Xvfb, xauth, xsetroot and xdotool to exercise a real X11 click and Escape on an isolated display. Passing a test for a known limitation means FlareUp reported the expected failure.
 
-| Extension              | Exercise                                                                                            | Remaining gap                                                              |
-| ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| QR Code Generator      | Generate a PNG from typed, clipboard and selection input. Render the checkbox and separator fields. | Saving, link shortening and tracking options need separate checks.         |
-| Color Picker           | Convert selected red to RGB and copy a picked color.                                                | The separate color wheel and cross-extension callbacks remain unsupported. |
-| SSH Connection Manager | Save and reload a connection, check its connection string and launch a terminal.                    | Custom remote commands and macOS terminal preferences are unsupported.     |
-| Spotify Player         | Exercise 20 local commands and dispatch Next from Now Playing.                                      | Requires a live Spotify Desktop check.                                     |
-| DevUtils               | Exercise the missing-app response for all 41 commands.                                              | The commands hand work off to the separate DevUtils app.                   |
+| Extension              | Exercise                                                                                            | Remaining gap                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| QR Code Generator      | Generate a PNG from typed, clipboard and selection input. Render the checkbox and separator fields. | Saving, link shortening and tracking options need separate checks.     |
+| Color Picker           | Convert selected red, render the bundled Color Wheel and copy a picked color.                       | Cross-extension callbacks remain unsupported.                          |
+| SSH Connection Manager | Save and reload a connection, check its connection string and launch a terminal.                    | Custom remote commands and macOS terminal preferences are unsupported. |
+| Spotify Player         | Exercise browser search, 20 local commands and Next from Now Playing.                               | Requires a live Spotify Desktop check.                                 |
+| DevUtils               | Exercise the missing-app response for all 41 commands.                                              | The commands hand work off to the separate DevUtils app.               |
 
 ## Overview
 

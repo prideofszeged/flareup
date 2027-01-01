@@ -100,8 +100,10 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check focus and typing on an isolated X11 display
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip x11-utils openbox dbus-x11
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip x11-utils openbox dbus-x11 x11-xserver-utils python3-gi gir1.2-gtk-3.0
           bash scripts/check-launcher-focus.sh
+      - name: Verify screen color selection and Escape under X11
+        run: node sidecar/tests/x11-picker.cjs
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:
