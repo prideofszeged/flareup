@@ -1,6 +1,8 @@
+import { spotify } from './spotify';
 import React from 'react';
 import { updateContainer } from './reconciler';
 import { reportFailure, writeLog, writeOutput } from './io';
+import { adaptStoreCommand, flareupNative } from './store-bridges';
 import { createPluginRequire } from './compatibility';
 import { inspect } from 'util';
 import * as fs from 'fs';
@@ -72,13 +74,15 @@ export const runPlugin = (
 		}
 	};
 
+	const adapted = adaptStoreCommand(pluginName, environment.commandName, scriptText);
 	const scriptFunction = new Function(
 		'require',
 		'module',
 		'exports',
 		'React',
 		'console',
-		scriptText
+		...(adapted === scriptText ? [] : ['flareupNative']),
+		adapted
 	);
 
 	const mockConsole = {
@@ -93,14 +97,40 @@ export const runPlugin = (
 		}
 	};
 
-	scriptFunction(
-		createPluginRequire(path.resolve(pluginPath)),
-		pluginModule,
-		pluginModule.exports,
-		React,
-		mockConsole
-	);
-
+	try {
+		scriptFunction(
+			createPluginRequire(path.resolve(pluginPath)),
+			pluginModule,
+			pluginModule.exports,
+			React,
+			mockConsole,
+			...(adapted === scriptText
+				? []
+				: [
+						{
+							...flareupNative,
+							spotify,
+							wheel: () =>
+								'![RGB Color Wheel](data:image/png;base64,' +
+								fs.readFileSync(path.join(pluginDir, 'assets', 'rgb-color-wheel.png'), 'base64') +
+								')'
+						}
+					])
+		);
+	} catch (error) {
+		if (
+			pluginName === 'spotify-player' &&
+			process.platform === 'linux' &&
+			error instanceof Error &&
+			error.message.includes("Cannot find module 'react'")
+		) {
+			writeLog(error.message);
+			throw Error(
+				'This Spotify command requires the Raycast runtime. Try Now Playing or the desktop playback commands.'
+			);
+		}
+		throw error;
+	}
 	const PluginRoot = pluginModule.exports.default;
 
 	if (!PluginRoot) {

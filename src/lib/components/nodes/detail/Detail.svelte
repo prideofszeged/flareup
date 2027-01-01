@@ -35,7 +35,13 @@
 				<article
 					class="prose dark:prose-invert prose-img:mx-auto prose-img:max-w-full prose-sm max-w-full"
 				>
-					<SvelteMarked source={detailProps.markdown} />
+					<!-- Raycast appends layout hints to data URLs. Keep them out of the encoded image. -->
+					<SvelteMarked
+						source={detailProps.markdown.replace(
+							/(data:image\/[\w+.-]+;base64,[A-Za-z0-9+/=]+)\?raycast-width=\d+&raycast-height=\d+(?=\))/g,
+							'$1'
+						)}
+					/>
 				</article>
 			{/if}
 		</main>

@@ -26,7 +26,7 @@ With a Rust cache hit in both experiments, the Swift setup and build steps fell 
 
 [Native setup](../.github/actions/native/action.yml) caches the unmodified Swift wrapper and matching runtime, checks their hashes and verifies dynamic links before Cargo runs. Its cache key includes the action recipe and the wrapper tree. Rust keeps separate caches for the `rust` and `deb` jobs. Serial frontend checks remain unchanged.
 
-[Development packaging](../.github/workflows/deb.yml) runs on relevant pushes to main, PRs changing the packaging workflow or native setup, and manual dispatch once merged. It tests the checked-out commit on Ubuntu amd64 and retains a checksum and installer for 14 days. This workflow does not publish releases. New commits cancel obsolete checks on the same PR.
+[Development packaging](../.github/workflows/deb.yml) runs on relevant pushes to main, PRs changing the packaging workflow or native setup, and manual dispatch once merged. It tests the checked-out commit on Ubuntu amd64 and retains a checksum and installer for 14 days. Branch and PR builds do not publish releases. See [GitHub releases](#github-releases) for the separate tag trigger. New commits cancel obsolete checks on the same PR.
 
 ## Rollout priorities
 
@@ -44,3 +44,11 @@ Use the benchmark workflow as a reference. Its checkout is intentionally fixed t
 - Change a Swift source, Rust lockfile and frontend component separately. Confirm each affected input rebuilds and unrelated caches survive. Make Prettier and ESLint fail separately on throwaway fixtures to verify both failures block the job.
 - Require frontend checks, 42 frontend tests and 124 native tests at this revision, sidecar presence, an actual package install and same-version reinstall. Include new tests as they land. Verify the calculator, extension host and Firefox interactively before release.
 - Target median warm verification below two minutes and a warm development Debian build below four minutes. Treat these as proposed budgets. Revert individual changes that add recurring failures or hide stale binaries.
+
+## GitHub releases
+
+For a stable Ubuntu amd64 release, align the version in package.json, src-tauri/tauri.conf.json, src-tauri/Cargo.toml and the FlareUp lockfile entry. Push a matching stable tag such as `v1.6.0` on the release commit. The DEB workflow checks the version, tests installation and focus, and passes its package to a separate publish job. That job verifies SHA256SUMS before creating the GitHub Release. Restrict release tag creation to trusted maintainers. Publishing a release makes its package eligible for installation.
+
+Existing installations without the updater need a one-time manual upgrade. Download the Ubuntu package and SHA256SUMS from the same [FlareUp release](https://github.com/prideofszeged/flareup/releases), verify with `sha256sum --check SHA256SUMS` from the download directory, then open the verified .deb in Ubuntu's installer. Quit and reopen FlareUp.
+
+On an updated installation, choose **Settings → About → Check for Updates**. FlareUp checks the latest stable GitHub Release only when requested. It accepts newer stable versions with a matching `flareup_VERSION_amd64.deb`. The installer rechecks the offer, size, GitHub asset digest and Debian metadata before asking Ubuntu for authorization through pkexec. The checksum protects against corruption and changed downloads. Trust in the publisher depends on the GitHub repository and release permissions. Choose **Restart FlareUp** after installation. This flow excludes CI artifacts, prereleases and AppImages.

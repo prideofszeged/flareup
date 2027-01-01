@@ -1,6 +1,6 @@
 [package]
 name = "flareup"
-version = "1.5.0"
+version = "1.5.1"
 description = "Keyboard launcher and automation tools for Linux"
 authors = ["FlareUp contributors"]
 edition = "2021"
@@ -45,6 +45,8 @@ rusqlite = { version = "0.36.0", features = ["bundled"] }
 keyring = { version = "3.6.2", features = ["apple-native", "linux-native", "windows-native"] }
 aes-gcm = "0.10.3"
 sha2 = "0.10.9"
+semver = "1"
+tempfile = "3"
 hex = "0.4.3"
 chrono = { version = "0.4.41", features = ["serde"] }
 once_cell = "1.21.3"

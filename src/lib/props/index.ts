@@ -27,6 +27,7 @@ import {
 import { ViewSectionPropsSchema } from './section';
 import {
 	FormPropsSchema,
+	FormCheckboxPropsSchema,
 	FormTextFieldPropsSchema,
 	FormTextAreaPropsSchema,
 	FormDescriptionPropsSchema,
@@ -85,6 +86,7 @@ export const componentSchemas = {
 	'Grid.Dropdown.Item': DropdownItemPropsSchema,
 
 	Form: FormPropsSchema,
+	'Form.Checkbox': FormCheckboxPropsSchema,
 	'Form.TextField': FormTextFieldPropsSchema,
 	'Form.TextArea': FormTextAreaPropsSchema,
 	'Form.Description': FormDescriptionPropsSchema,

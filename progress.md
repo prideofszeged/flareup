@@ -92,3 +92,34 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Added per-command inspection, direct Linux command adapters, persistent extension storage, React-rendered action slots and a local date/time field. The scanner covered seven Translate commands and ten Coffee commands. Static scans are advisory.
 - The five compatibility tests passed, including a live English/Greek round trip and Coffee start, timed form submission, and stop across host restarts. A separate frontend replay verified Translate's primary copy action and Coffee's date/time control. The original 64 frontend tests passed.
 - Coffee's process and ownership checks ran with a simulated D-Bus session manager. The sandbox denied local sockets and the VM failed to start. Actual Cinnamon sleep prevention, menu-bar behavior and battery policies remain unverified. No installed plugins or desktop settings changed.
+
+## Store compatibility coverage — 2027-01-01
+
+- Tested the four additional Store archives against the merged host and extended the opt-in tests to all six pinned packages. The checks use dummy data and never initiate an SSH connection.
+- Fixed the QR form crash, empty field handling and data URL rendering. A frontend replay rendered both checkboxes and the PNG preview. ZBar independently decoded the typed, clipboard and selected-text PNGs to the same input.
+- Color conversion produced twelve formats. Favorites and organization rendered empty states. The picker and wheel failed on a nested Raycast API import. The package includes macOS and Windows helpers. SSH entries persisted but launching a connection required AppleScript. All 41 DevUtils commands reported that the separate app was missing.
+- Diagnostics now warn about native helpers, companion apps and tool names passed without absolute paths. Translate uses afplay for optional speech. Its live text translation still passed.
+
+## Linux SSH and screen picking — 2027-01-01
+
+- Added command-hash-specific bridges for the reviewed SSH Manager and Color Picker releases. Updates need review before those bridges run. DevUtils was left alone.
+- The 11 compatibility checks passed with six pinned archives. SSH Manager saved and reopened a dummy host, reported a missing terminal and passed the expected argument vector to a recording terminal. No SSH connection was made. Pick Color converted simulated desktop portal RGB to #FF8000 and skipped copying on cancel and failure.
+- The packaged Node host also passed the SSH fixture and the no-desktop color failure check. The isolated X11 probe could not run because this sandbox blocks Xvfb sockets. Actual Ghostty launch, screen sampling and a live Wayland portal still need desktop verification.
+
+## Spotify Player on Linux — 2027-01-01
+
+- Reproduced the Store package's nested React import failure for Next, Now Playing and Search. Added Linux replacements for 20 of 35 commands, matched by command hash. They target only Spotify Desktop through MPRIS. Other commands retain their original code with guidance on the known import failure.
+- The 12 compatibility checks passed using seven pinned Store archives. The Spotify test simulated the session bus and verified typed calls, clipboard output, track metadata, action dispatch and missing-service handling. The packaged Node host recognized 20 adapters and passed the offline view, unavailable bus and unsupported command checks.
+- Live Spotify Desktop playback, device-specific controls and account features remain unverified. No user session was contacted. The remaining 15 commands have no Linux replacement.
+
+## GitHub release updates — 2027-01-01
+
+- Added a manual stable release check under Settings → About, with explicit install and restart steps for the Ubuntu amd64 package. The installer rechecks the release, package digest, byte count and Debian fields before requesting authorization. Version tags trigger release publication after package verification.
+- The standard checks passed with 68 frontend tests and four offline sidecar tests. All 139 Rust library tests passed. Local Rust 1.101 needed an explicit unit type in a temporary copy of wl-clipboard-rs, restored after testing. Local pkg-config files pointed to the installed Ubuntu runtime libraries. Neither workaround is part of the project.
+- Verified the publish script with a recording GitHub CLI and a deliberately mismatched checksum. GitHub returned 404 for the latest release. No release was published. Live package authorization, upgrade and restart remain untested.
+
+## 1.5.1 updater candidate and Store command fixes — 2027-01-01
+
+- Matched the installed Spotify Search and Color Wheel entry points to the reviewed Store packages. Search now submits explicitly to the Spotify web player. The wheel uses the bundled image and native picker, preserving Store formatting and history.
+- Aligned the four package version fields for the 1.5.0 → 1.5.1 test. A PR artifact alone will not appear as a stable release.
+- All 12 compatibility checks passed, including empty and encoded Spotify queries, wheel rendering and simulated portal copying. Added the existing X11 click and Escape probe to the package job. Live desktop behavior still needs verification.

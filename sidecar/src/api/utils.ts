@@ -5,6 +5,12 @@ import { jsx } from 'react/jsx-runtime';
 // Invoking a third-party function component from the commit phase breaks hooks.
 export const createSlottedComponent = (name: string, slots: string[]) => {
 	const ComponentFactory = (props: Record<string, unknown> & { children?: React.ReactNode }) => {
+		// Untouched useForm fields arrive as null. Omit their value so
+		// uncontrolled inputs can initialize from the extension's defaults.
+		if (name.startsWith('Form.') && 'value' in props && props.value == null) {
+			props = { ...props };
+			delete props.value;
+		}
 		const { children, ...values } = props;
 		const accessories = [];
 		for (const [key, value] of Object.entries(values)) {

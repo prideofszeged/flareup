@@ -1,0 +1,23 @@
+// Reviewed Linux replacements for the archive pinned in check-raycast-store.sh.
+export const spotifyCommands: Readonly<Record<string, string>> = {
+	togglePlayPause: '0ec5d6456849ae8d89653e1e1bed55428befc0f741e6ac39efdc3a055271a68d',
+	next: '407ecae005dda66ce732cbe1777734cfeb217a6a00ab3f18607b303a1479a3f4',
+	previous: 'a9e030f6fce238f34bb8e43c5adeb77b469a0fabab2276da7494bf7336d78e12',
+	volume0: '15395da36ebd45b06b78cb4a4593a361c5e5720d34e6f21f83ed7a0a00b3f775',
+	volume25: 'e9b77e660f5477c944ca7de0ca45c1c2c03dd0e1be7b6cafbbdd47252b7df504',
+	volume50: '3ca43d96fe37e9849ef526b351052ad0b2f8064ddfa90ad6433e73d90ba87882',
+	volume75: 'eedd2fbb9fc47ae9c37cfb82d4322c5b31123647697a9d33fc60b3ba18932765',
+	volume100: '3e05d981fee246f3f2a6ce2be6a6d13f56091c81926400d33d6b18ee54f6f83c',
+	volumeDown: '363da60ca4a6a4cc7d1e783f7a76e7d3835b26c7a26e1e97491b47a39e213e10',
+	volumeUp: '26d416d8b512eff574cf79440e512e1e17c29a9581413e171ac583a7a36aa2c5',
+	toggleShuffle: '922f671a80ba1de73fdd7c2ba781421d3aa8a6d85ffaf1f1df757f6eed057fb1',
+	cycleRepeat: '8d40b75949f43029001425c40d1b5126861f955a8f44edcda997dd1f9a564564',
+	replay: 'a0e27ec49a6b68bc19a5fa6ed3a0612bd31a05b08957d3c79f0491445a4bd60c',
+	skip15: '3ee1c179e6ec45284d071955a5d4b4c3be0dd7de8350d09337ae4d6771810716',
+	back15: '89f987ff6ea087cef05c086ce0a9f37f4bb3d30c3a94e4015e0c759ac5c95898',
+	'current-track': '25caa1026008da3a93929c955182d028668614f3cfb13a90d6fbe8a347714400',
+	copyUrl: 'd6a2a1ceebe2c1eafa4b6323bacc2891bdf73f34e9b2f6885e730ddd502e39c1',
+	copyArtistAndTitle: 'fa03eb851b815803847f5e0bf61533d6cab5bf35ad981e7efdb49aa7b8fb38d9',
+	copyEmbed: 'ae9698c1f0f80cfea30180d9ae84ccfad4046a395cbc22b16482ad3d7240fccb',
+	nowPlaying: 'fe8288aa82cc66f947b635633c369002bce1f98e72526645fc62f00040bbac49'
+};

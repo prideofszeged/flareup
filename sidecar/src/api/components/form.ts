@@ -71,6 +71,8 @@ Object.assign(FormDropdown, {
 const FormDescription = createWrapperComponent('Form.Description');
 
 Object.assign(Form, {
+	Checkbox: createWrapperComponent('Form.Checkbox'),
+	Separator: createWrapperComponent('Form.Separator'),
 	DatePicker,
 	Dropdown: FormDropdown,
 	TextField: FormTextField,

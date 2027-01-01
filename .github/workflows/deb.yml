@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
     paths:
       - 'src/**'
       - 'src-tauri/**'
@@ -33,6 +34,8 @@ jobs:
   deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      revision: ${{ steps.package.outputs.revision }}
     env:
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
@@ -55,6 +58,11 @@ jobs:
           version="$(node -p 'require("./package.json").version')"
           cd src-tauri/target/release/bundle/deb
           deb="flareup_${version}_amd64.deb"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test "$GITHUB_REF_NAME" = "v$version"
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          fi
           test "$(dpkg-deb -f "$deb" Package)" = flareup
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           dpkg-deb -x "$deb" unpacked
@@ -92,8 +100,10 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Check focus and typing on an isolated X11 display
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip x11-utils openbox dbus-x11
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip x11-utils openbox dbus-x11 x11-xserver-utils python3-gi gir1.2-gtk-3.0
           bash scripts/check-launcher-focus.sh
+      - name: Verify screen color selection and Escape under X11
+        run: node sidecar/tests/x11-picker.cjs
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:
@@ -104,3 +114,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: deb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: flareup-${{ needs.deb.outputs.revision }}-amd64
+      - name: Publish the tested Ubuntu package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "FlareUp ${GITHUB_REF_NAME#v}" \
+            "flareup_${GITHUB_REF_NAME#v}_amd64.deb" SHA256SUMS

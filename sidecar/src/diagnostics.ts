@@ -1,3 +1,4 @@
+import { storeBridge } from './store-bridges';
 import { createRequire, isBuiltin } from 'node:module';
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, sep, resolve } from 'node:path';
@@ -50,6 +51,24 @@ export function inspectExtension(directory: string) {
 		try {
 			if (!/^[\w.-]+$/.test(name)) throw Error('Invalid command name');
 			const code = readFileSync(entry, 'utf8');
+			const bridge = storeBridge(manifest.name, name, code);
+			if (bridge === 'spotifySearch')
+				return {
+					name,
+					mode,
+					dependencies: [],
+					adapters: ['Spotify Search → web player'],
+					warnings: []
+				};
+			if (bridge === 'spotify') {
+				adapters.add('Spotify desktop → MPRIS (python3-gi)');
+				return { name, mode, dependencies: [], adapters: [...adapters], warnings: [] };
+			}
+			if (manifest.name === 'spotify-player')
+				warnings.add('No reviewed Linux playback adapter for this Spotify command');
+			if (bridge === 'ssh') adapters.add('Open Connection → Linux terminal and OpenSSH');
+			if (bridge === 'wheel') adapters.add('Color Wheel → X11 or desktop portal (python3-gi)');
+			if (bridge === 'picker') adapters.add('Pick Color → X11 or desktop portal (python3-gi)');
 			for (const match of code.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
 				const key = match[1]!;
 				if (provided(key)) continue;
@@ -62,6 +81,17 @@ export function inspectExtension(directory: string) {
 			}
 			if (mode !== 'view' && mode !== 'no-view') warnings.add('Unsupported command mode: ' + mode);
 			const mentions = (tool: string) => new RegExp(`["'](?:/usr/bin/)?${tool}["']`).test(code);
+			if (
+				bridge !== 'wheel' &&
+				bridge !== 'picker' &&
+				(code.includes('compiled_raycast_swift') || code.includes('compiled_raycast_rust'))
+			)
+				warnings.add('Check bundled native helpers for a Linux executable');
+			if (
+				code.includes('getApplications') &&
+				/[`"'](?!https?:|file:)[a-z][a-z0-9+.-]*:\/\//i.test(code)
+			)
+				warnings.add('May require a separate desktop application');
 			if (mentions('caffeinate'))
 				adapters.add('caffeinate → GNOME/Cinnamon session manager (python3-gi, idle/suspend only)');
 			for (const tool of ['pbcopy', 'pbpaste', 'open']) {
@@ -78,7 +108,8 @@ export function inspectExtension(directory: string) {
 				if (!installed(linux)) warnings.add('Install ' + linux + ' for ' + tool);
 			}
 			for (const tool of ['pmset', 'osascript', 'lsappinfo', 'sips', 'afplay', 'say', 'mdfind']) {
-				if (code.includes('/usr/bin/' + tool))
+				if (bridge === 'ssh' && tool === 'osascript') continue;
+				if (mentions(tool) || code.includes('/usr/bin/' + tool))
 					warnings.add('May require unsupported macOS tool: ' + tool);
 			}
 		} catch (e) {

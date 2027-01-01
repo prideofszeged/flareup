@@ -1851,7 +1851,7 @@ checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
 name = "flareup"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1885,6 +1885,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "selection",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -1902,6 +1903,7 @@ dependencies = [
  "tauri-plugin-os",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tower",

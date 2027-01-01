@@ -41,6 +41,7 @@ mod store;
 mod system;
 mod system_commands;
 mod system_monitors;
+mod updates;
 mod window_management;
 
 use crate::snippets::input_manager::{EvdevInputManager, InputManager, RdevInputManager};
@@ -746,6 +747,9 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
+            updates::check_github_release,
+            updates::install_github_release,
+            updates::restart_after_update,
             get_installed_apps,
             refresh_apps,
             launch_app,
