@@ -41,7 +41,7 @@
 			"description": "Test the installed upgrade with an existing cache, preserve desktop file identity, resolve launch arguments through GIO and show failures in the palette.",
 			"dependencies": ["feat-002"],
 			"status": "in-progress",
-			"evidence": "Firefox Snap confirmed on b2075441. The user confirmed focus in the f62ef49a preview on Cinnamon X11. PR #12 merged at 11a7a7b6. All 194 tests passed. The X11 shortcut dismissal check timed out on the first post-merge run. See progress.md for the installation and retry results."
+			"evidence": "Firefox Snap confirmed on b2075441. The user confirmed focus in the f62ef49a preview on Cinnamon X11. PR #12 merged at 11a7a7b6. All 194 tests passed. The X11 shortcut dismissal check timed out on the first post-merge run. See progress.md for the installation and retry results. Settings checks stable GitHub Releases for newer amd64 packages. Package and UI tests cover validation and explicit approval. Live release installation is pending."
 		},
 		{
 			"id": "feat-006",

@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v*']
     paths:
       - 'src/**'
       - 'src-tauri/**'
@@ -33,6 +34,8 @@ jobs:
   deb:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      revision: ${{ steps.package.outputs.revision }}
     env:
       CARGO_PROFILE_RELEASE_LTO: 'false'
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
@@ -55,6 +58,11 @@ jobs:
           version="$(node -p 'require("./package.json").version')"
           cd src-tauri/target/release/bundle/deb
           deb="flareup_${version}_amd64.deb"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            test "$GITHUB_REF_NAME" = "v$version"
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          fi
           test "$(dpkg-deb -f "$deb" Package)" = flareup
           test "$(dpkg-deb -f "$deb" Architecture)" = amd64
           dpkg-deb -x "$deb" unpacked
@@ -104,3 +112,23 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: deb
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: flareup-${{ needs.deb.outputs.revision }}-amd64
+      - name: Publish the tested Ubuntu package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "FlareUp ${GITHUB_REF_NAME#v}" \
+            "flareup_${GITHUB_REF_NAME#v}_amd64.deb" SHA256SUMS

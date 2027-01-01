@@ -111,3 +111,9 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Reproduced the Store package's nested React import failure for Next, Now Playing and Search. Added Linux replacements for 20 of 35 commands, matched by command hash. They target only Spotify Desktop through MPRIS. Other commands retain their original code with guidance on the known import failure.
 - The 12 compatibility checks passed using seven pinned Store archives. The Spotify test simulated the session bus and verified typed calls, clipboard output, track metadata, action dispatch and missing-service handling. The packaged Node host recognized 20 adapters and passed the offline view, unavailable bus and unsupported command checks.
 - Live Spotify Desktop playback, device-specific controls and account features remain unverified. No user session was contacted. The remaining 15 commands have no Linux replacement.
+
+## GitHub release updates — 2027-01-01
+
+- Added a manual stable release check under Settings → About, with explicit install and restart steps for the Ubuntu amd64 package. The installer rechecks the release, package digest, byte count and Debian fields before requesting authorization. Version tags trigger release publication after package verification.
+- The standard checks passed with 68 frontend tests and four offline sidecar tests. All 139 Rust library tests passed. Local Rust 1.101 needed an explicit unit type in a temporary copy of wl-clipboard-rs, restored after testing. Local pkg-config files pointed to the installed Ubuntu runtime libraries. Neither workaround is part of the project.
+- Verified the publish script with a recording GitHub CLI and a deliberately mismatched checksum. GitHub returned 404 for the latest release. No release was published. Live package authorization, upgrade and restart remain untested.
