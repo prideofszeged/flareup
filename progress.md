@@ -92,3 +92,10 @@ Preserve local FlareUp work, stabilize the launcher and automations, publish a r
 - Added per-command inspection, direct Linux command adapters, persistent extension storage, React-rendered action slots and a local date/time field. The scanner covered seven Translate commands and ten Coffee commands. Static scans are advisory.
 - The five compatibility tests passed, including a live English/Greek round trip and Coffee start, timed form submission, and stop across host restarts. A separate frontend replay verified Translate's primary copy action and Coffee's date/time control. The original 64 frontend tests passed.
 - Coffee's process and ownership checks ran with a simulated D-Bus session manager. The sandbox denied local sockets and the VM failed to start. Actual Cinnamon sleep prevention, menu-bar behavior and battery policies remain unverified. No installed plugins or desktop settings changed.
+
+## Store compatibility coverage — 2027-01-01
+
+- Tested the four additional Store archives against the merged host and extended the opt-in tests to all six pinned packages. The checks use dummy data and never initiate an SSH connection.
+- Fixed the QR form crash, empty field handling and data URL rendering. A frontend replay rendered both checkboxes and the PNG preview. ZBar independently decoded the typed, clipboard and selected-text PNGs to the same input.
+- Color conversion produced twelve formats. Favorites and organization rendered empty states. The picker and wheel failed on a nested Raycast API import. The package includes macOS and Windows helpers. SSH entries persisted but launching a connection required AppleScript. All 41 DevUtils commands reported that the separate app was missing.
+- Diagnostics now warn about native helpers, companion apps and tool names passed without absolute paths. Translate uses afplay for optional speech. Its live text translation still passed.

@@ -18,9 +18,20 @@ Adapters operate on argument vectors in the command's direct child_process impor
 
 ### Verification
 
-Run `pnpm test` for offline tests. Run `bash scripts/check-raycast-store.sh` on Linux for the additional live tests. The script uses curl, jq, sha256sum, unzip, Python 3 and the project's Node dependencies. It checks both archive hashes before executing their commands in temporary profiles. If either package changes, review the new archive before updating its hash. The tests run third-party code with the caller's user permissions.
+Run `pnpm test` for offline tests. Run `bash scripts/check-raycast-store.sh` on Linux for the additional live tests. The script uses curl, jq, sha256sum, unzip, Python 3 and the project's Node dependencies. It checks all six archive hashes before executing their commands in temporary profiles. If a package changes, review the new archive before updating its hash. The tests run third-party code with the caller's user permissions.
 
 Translate sends the test phrases “Good morning” and “Καλημέρα” to Google with selected-text autofill disabled. Coffee exercises timed and indefinite sessions with a simulated session manager. Verify desktop behavior separately by checking the session manager's inhibitor list before, during and after a short Coffee session. Menu-bar refresh, battery policies and macOS-specific status tools remain outside this test.
+
+### Additional Store coverage
+
+The tests supply synthetic clipboard text, selected text and app lists. The SSH test uses a temporary home and a dummy host with no terminal or SSH tools on the test path. Passing a test for a known limitation means FlareUp reported the expected failure.
+
+| Extension              | Exercise                                                                                            | Remaining gap                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| QR Code Generator      | Generate a PNG from typed, clipboard and selection input. Render the checkbox and separator fields. | Saving, link shortening and tracking options need separate checks.                                    |
+| Color Picker           | Convert selected red to RGB. Detect package-specific native helpers.                                | Screen picking and the wheel need a nested API import and a Linux replacement for the native helpers. |
+| SSH Connection Manager | Save and reload an entry and verify its connection string.                                          | Opening a terminal requires AppleScript in this package.                                              |
+| DevUtils               | Exercise the missing-app response for all 41 commands.                                              | The commands hand work off to the separate DevUtils app.                                              |
 
 ## Overview
 

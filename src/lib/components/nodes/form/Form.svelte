@@ -17,7 +17,7 @@
 </script>
 
 {#if node && formProps}
-	<div class="flex h-full flex-col p-4">
+	<div class="flex h-full flex-col overflow-y-auto p-4">
 		<div class="flex flex-col gap-4">
 			{#each node.children as childId (childId)}
 				<NodeRenderer nodeId={childId} {uiTree} {onDispatch} />

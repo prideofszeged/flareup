@@ -62,6 +62,13 @@ export function inspectExtension(directory: string) {
 			}
 			if (mode !== 'view' && mode !== 'no-view') warnings.add('Unsupported command mode: ' + mode);
 			const mentions = (tool: string) => new RegExp(`["'](?:/usr/bin/)?${tool}["']`).test(code);
+			if (code.includes('compiled_raycast_swift') || code.includes('compiled_raycast_rust'))
+				warnings.add('Check bundled native helpers for a Linux executable');
+			if (
+				code.includes('getApplications') &&
+				/[`"'](?!https?:|file:)[a-z][a-z0-9+.-]*:\/\//i.test(code)
+			)
+				warnings.add('May require a separate desktop application');
 			if (mentions('caffeinate'))
 				adapters.add('caffeinate → GNOME/Cinnamon session manager (python3-gi, idle/suspend only)');
 			for (const tool of ['pbcopy', 'pbpaste', 'open']) {
@@ -78,7 +85,7 @@ export function inspectExtension(directory: string) {
 				if (!installed(linux)) warnings.add('Install ' + linux + ' for ' + tool);
 			}
 			for (const tool of ['pmset', 'osascript', 'lsappinfo', 'sips', 'afplay', 'say', 'mdfind']) {
-				if (code.includes('/usr/bin/' + tool))
+				if (mentions(tool) || code.includes('/usr/bin/' + tool))
 					warnings.add('May require unsupported macOS tool: ' + tool);
 			}
 		} catch (e) {

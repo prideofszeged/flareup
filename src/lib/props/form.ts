@@ -7,6 +7,15 @@ export const FormPropsSchema = z.object({
 });
 export type FormProps = z.infer<typeof FormPropsSchema>;
 
+export const FormCheckboxPropsSchema = z.object({
+	id: z.string(),
+	title: z.string().optional(),
+	label: z.string(),
+	info: z.string().optional(),
+	value: z.boolean().optional(),
+	defaultValue: z.boolean().optional(),
+	error: z.string().optional()
+});
 export const FormTextFieldPropsSchema = z.object({
 	inputType: z.enum(['date', 'datetime-local']).optional(),
 	min: z.string().optional(),

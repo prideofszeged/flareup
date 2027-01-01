@@ -34,11 +34,11 @@ writeFileSync(
 );
 const options = ['--data-dir=' + data, '--cache-dir=' + join(dir, 'cache')];
 
-function session(t, binary = host) {
+function session(t, binary = host, replies) {
 	const child = spawn(process.execPath, [binary, ...options], {
 		cwd: dir,
 		env: {
-			...process.env,
+			...(replies ? { PATH: dir, TMPDIR: dir, LANG: 'C.UTF-8' } : process.env),
 			HOME: dir,
 			XDG_DATA_HOME: data,
 			DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + join(dir, 'no-live-bus'),
@@ -60,6 +60,10 @@ function session(t, binary = host) {
 			const bytes = buf.subarray(4, 4 + size);
 			buf = buf.subarray(4 + size);
 			const m = decoder.unpack(header >>> 31 ? inflateSync(bytes) : bytes);
+			if (replies && m.type === 'invoke_command') {
+				const { requestId, command } = m.payload;
+				send('invoke_command-response', { requestId, result: replies[command] });
+			}
 			if (m.type === 'BATCH_UPDATE') messages.push(...m.payload);
 			else messages.push(m);
 		}
@@ -149,7 +153,14 @@ test('unavailable session manager reports failure and does not announce success'
 	assert.ok(!s.messages.some((m) => m.payload === 'No-view command finished.'));
 });
 if (fixtures) {
-	for (const slug of ['translate', 'coffee'])
+	for (const slug of [
+		'translate',
+		'coffee',
+		'qrcode-generator',
+		'color-picker',
+		'ssh-manager',
+		'devutils'
+	])
 		cpSync(join(fixtures, slug), join(plugins, slug), { recursive: true });
 }
 test(
@@ -158,7 +169,8 @@ test(
 	async (t) => {
 		const report = inspectExtension(join(plugins, 'translate')).find((c) => c.name === 'translate');
 		assert.ok(report.dependencies.includes('dequal/lite'));
-		assert.deepEqual(report.warnings, []);
+		// Optional speech playback calls afplay. Text translation still works.
+		assert.deepEqual(report.warnings, ['May require unsupported macOS tool: afplay']);
 		const s = session(t);
 		s.launch('translate', 'translate');
 		const root = await s.wait((m) => m.type === 'CREATE_INSTANCE' && m.payload.type === 'List');
@@ -221,5 +233,115 @@ test(
 			await delay(50);
 		}
 		assert.fail('Coffee helper still running');
+	}
+);
+
+test(
+	'Store QR Code Generator makes PNGs from form, clipboard and selection',
+	{ skip: !fixtures },
+	async (t) => {
+		for (const cmd of ['index', 'clipboard', 'selection']) {
+			const s = session(t, host, {
+				clipboard_read_text: { text: 'FlareUp demo' },
+				get_selected_text: 'FlareUp demo'
+			});
+			s.launch('qrcode-generator', cmd);
+			if (cmd === 'index') {
+				const submit = await s.wait((m) => m.payload?.props?.title === 'Generate and Show');
+				assert.ok(s.messages.some((m) => m.payload?.type === 'Form.Checkbox'));
+				assert.ok(s.messages.some((m) => m.payload?.type === 'Form.Separator'));
+				s.fire(submit.id, 'onSubmit', {
+					url: 'FlareUp demo',
+					format: 'png-bg',
+					color: 'custom',
+					customColor: '#000000',
+					shorten: false,
+					utmEnabled: false
+				});
+			}
+			const detail = await s.wait((m) =>
+				m.payload?.props?.markdown?.includes('data:image/png;base64,')
+			);
+			const bytes = Buffer.from(
+				detail.props.markdown.match(/base64,([A-Za-z0-9+/=]+)/)[1],
+				'base64'
+			);
+			assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+			assert.equal(bytes.readUInt32BE(16), 512);
+			assert.equal(bytes.readUInt32BE(20), 512);
+			s.close();
+		}
+	}
+);
+
+test(
+	'Store Color Picker converts selected red and flags native helper requirements',
+	{ skip: !fixtures },
+	async (t) => {
+		const s = session(t, host, { get_selected_text: '#ff0000' });
+		s.launch('color-picker', 'convert-color');
+		await s.wait(
+			(m) => m.payload?.props?.title === 'RGB' && m.payload.props.subtitle === 'rgb(255, 0, 0)'
+		);
+		const commands = inspectExtension(join(plugins, 'color-picker'));
+		assert.match(
+			commands.find((c) => c.name === 'pick-color').warnings.join(' '),
+			/native helpers/
+		);
+	}
+);
+
+test(
+	'Store SSH Manager saves and reloads a dummy connection and reports unsupported AppleScript',
+	{ skip: !fixtures },
+	async (t) => {
+		const create = session(t, host, {});
+		create.launch('ssh-manager', 'create');
+		const save = await create.wait((m) => m.payload?.props?.title === 'Save');
+		create.fire(save.id, 'onSubmit', {
+			name: 'Fixture',
+			address: 'host.invalid',
+			user: 'test',
+			port: '22'
+		});
+		await create.wait(
+			(m) => m.type === 'SHOW_HUD' && m.payload.title === 'Connection Fixture Saved'
+		);
+		create.close();
+		const show = session(t, host, {});
+		show.launch('ssh-manager', 'show');
+		await show.wait((m) => m.payload?.props?.content === 'ssh test@host.invalid -p 22');
+		assert.ok(
+			inspectExtension(join(plugins, 'ssh-manager'))
+				.find((c) => c.name === 'show')
+				.warnings.some((w) => w.includes('osascript'))
+		);
+		// The child has no system tools in PATH and receives no live desktop RPCs.
+		const open = await show.wait((m) => m.payload?.props?.title === 'Open Connection');
+		show.fire(open.id, 'onAction');
+		await show.wait((m) => m.type === 'SHOW_TOAST' && m.payload.message?.includes('AppleScript'));
+	}
+);
+
+test(
+	'Store DevUtils requests a companion app for each command when absent',
+	{ skip: !fixtures },
+	async (t) => {
+		const commands = inspectExtension(join(plugins, 'devutils'));
+		assert.equal(commands.length, 41);
+		const s = session(t, host, { get_applications: [] });
+		for (const c of commands) {
+			assert.ok(c.warnings.some((w) => w.includes('desktop application')));
+			s.messages.length = 0;
+			s.launch('devutils', c.name, c.mode);
+			await s.wait((m) => m.payload === 'No-view command finished.');
+			assert.ok(
+				s.messages.some(
+					(m) => m.type === 'SHOW_TOAST' && m.payload.title === 'DevUtils is not installed'
+				),
+				c.name
+			);
+			assert.ok(!s.messages.some((m) => m.type === 'open'));
+		}
 	}
 );
